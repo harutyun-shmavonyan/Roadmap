@@ -616,6 +616,11 @@ phones) — your Network list (unscheduled first; search; "Show met"), a day pic
 <day>" sets the task's DueDate (and StartDate no later than it, so it shows that day), and "Someone new"
 adds a task (creating the Network project on first use). Sections reuse `SprintExperiencesSection` /
 `WeekExperiencesSection` with `kind="network"` (title Network, "met").
+**Rescheduling (2026-12-01, the user's ask):** each upcoming person in the draft card's week list has a
+Reschedule button (`RescheduleDialog`): every day of the sprint as chips by week, any other date, or
+Unschedule (the due date is cleared, the person stays on the list); it warns when the move leaves a week
+with nobody. In the picker, anyone already scheduled shows "Move to <day>" and a ✕ to unschedule. All of
+it goes through `setMeeting` (task PUT: due date set or cleared, start date pulled back to the meeting).
 
 ## Sprint habits to track (2026-11-17)
 

@@ -1799,6 +1799,30 @@ li:last-child > .foodlog-row { border-bottom: 0; }
 .modal .nw-day, .modal .nw-toggle { display: flex; margin: 0; color: var(--text-secondary); }
 .nw-add { align-items: center; }
 .nw-add .btn { white-space: nowrap; }
+.nw-unschedule { padding: 4px 8px; color: var(--text-muted); }
+.nw-unschedule:hover { color: var(--danger); }
+/* Reschedule: a person's row in the sprint's week list, and the dialog it opens */
+.nw-row { display: flex; gap: 8px; align-items: center; padding: 3px 4px; }
+.nw-move { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 12px; color: var(--text-secondary); }
+.modal.nw-resched { max-width: 480px; }
+.nw-resched h2 { font-size: 18px; overflow-wrap: anywhere; }
+.nw-weeks { display: grid; gap: 10px; }
+.nw-week { display: grid; gap: 6px; }
+.nw-week-head { display: flex; gap: 8px; align-items: baseline; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.nw-week-head span { font-weight: 400; font-size: 12px; color: var(--text-muted); }
+.nw-daychip { font-size: 13px; padding: 5px 10px; cursor: pointer; }
+.nw-daychip.was { border-style: dashed; }
+.nw-daychip:disabled { opacity: .4; cursor: default; }
+.nw-impact { font-size: 13px; color: var(--text-secondary); }
+.nw-warn { margin-top: 6px; color: var(--warning); }
+.nw-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 767px) {
+  .nw-move { padding: 10px; min-height: 44px; }
+  .nw-move > span { display: none; }
+  .nw-unschedule { min-height: 44px; min-width: 44px; }
+  .nw-daychip { padding: 9px 12px; }
+  .nw-actions .btn { min-height: 44px; }
+}
 
 /* ─── Habits to track (draft sprint card) ─── */
 .hb-box { display: grid; gap: 10px; padding: 10px 12px; background: var(--bg-secondary); border-radius: var(--radius-sm); font-size: 13px; }
