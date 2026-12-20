@@ -19,6 +19,7 @@ import { EnglishPage } from './EnglishPage';
 import { NutritionPage } from './NutritionPage';
 import { CoursesPage } from './CoursesPage';
 import { ExperiencesPage } from './ExperiencesPage';
+import { PortfolioPage } from './PortfolioPage';
 
 /* ─── Navigation model ───
    Scoped pages belong to the selected roadmap and take a roadmapId; global pages
@@ -26,11 +27,11 @@ import { ExperiencesPage } from './ExperiencesPage';
    #/r/{roadmapId}/{page} for scoped, #/{page} for global, #/roadmaps for the picker. */
 
 type ScopedPage = 'schedule' | 'weekplan' | 'roadmap' | 'tasks' | 'performance' | 'habits';
-type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'experiences';
+type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'portfolio' | 'experiences';
 type PageId = ScopedPage | GlobalPage;
 
 const SCOPED_PAGES: ScopedPage[] = ['schedule', 'weekplan', 'roadmap', 'tasks', 'performance', 'habits'];
-const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'experiences'];
+const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'portfolio', 'experiences'];
 
 const isScoped = (id: PageId): id is ScopedPage => (SCOPED_PAGES as string[]).includes(id);
 
@@ -64,6 +65,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'nutrition', label: 'Nutrition' },
       { id: 'jobs', label: 'Jobs' },
       { id: 'signals', label: 'Signals' },
+      { id: 'portfolio', label: 'Portfolio' },
       { id: 'experiences', label: 'Experiences' },
     ],
   },
@@ -344,6 +346,7 @@ function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleThem
         case 'reading': return <ReadingPage />;
         case 'jobs': return <JobsPage />;
         case 'signals': return <SignalsPage />;
+        case 'portfolio': return <PortfolioPage />;
         case 'english': return <EnglishPage />;
         case 'nutrition': return <NutritionPage />;
         case 'courses': return <CoursesPage sub={route.sub} go={go} />;

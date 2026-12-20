@@ -439,3 +439,67 @@ export interface SaveExperienceRequest {
   title: string; category: string | null; tags: string[]; status: ExperienceStatus; location: string | null;
   startDate: string | null; endDate: string | null; descriptionMd: string | null;
 }
+
+// ─── Portfolio tab ───
+export interface InstrumentDto {
+  id: string; symbol: string; name: string; type: 'stock' | 'etf' | string; exchange: string | null; currency: string;
+  priceSource: 'polygon' | 'manual' | string; sector: string | null;
+  lastPrice: number | null; lastPriceDate: string | null; lastPriceAt: string | null; prevClose: number | null;
+  lastPriceSource: string | null; dayChange: number | null; dayChangePct: number | null; historyReady: boolean; syncError: string | null;
+}
+export interface PortfolioLotDto {
+  buyId: string; date: string; quantity: number; boughtQuantity: number; price: number; costBasis: number;
+  marketValue: number | null; gain: number | null; gainPct: number | null; daysHeld: number; splitFactor: number; note: string | null;
+}
+export interface PortfolioPositionDto {
+  instrument: InstrumentDto; quantity: number; avgCost: number; costBasis: number; marketValue: number | null;
+  dayChange: number | null; dayChangePct: number | null; gain: number | null; gainPct: number | null; weight: number | null;
+  realized: number; dividends: number; firstBought: string; lots: PortfolioLotDto[];
+}
+export interface PortfolioClosedLotDto {
+  sellId: string; buyId: string; symbol: string; name: string; quantity: number; buyDate: string; buyPrice: number;
+  sellDate: string; sellPrice: number; cost: number; proceeds: number; gain: number; gainPct: number | null; daysHeld: number;
+  priceNow: number | null; sinceSold: number | null; sinceSoldPct: number | null; currency: string;
+}
+export interface PortfolioSummaryDto {
+  baseCurrency: string; marketValue: number; cash: number | null; totalValue: number; costBasis: number;
+  unrealized: number; unrealizedPct: number | null; realized: number; dividends: number; fees: number; totalGain: number;
+  netInvested: number; dayChange: number | null; dayChangePct: number | null; xirr: number | null; positions: number; openLots: number;
+  pricesAsOf: string | null; quotedAt: string | null; live: boolean; unpriced: string[]; warnings: string[];
+}
+export interface AllocationSlice { key: string; label: string; value: number; weight: number; }
+export interface PortfolioAllocationDto { byHolding: AllocationSlice[]; byType: AllocationSlice[]; bySector: AllocationSlice[]; byCurrency: AllocationSlice[]; }
+export interface PortfolioYearDto { year: number; realized: number; dividends: number; sales: number; bought: number; sold: number; }
+export interface PortfolioDto {
+  id: string; name: string; baseCurrency: string; tracksCash: boolean; benchmark: string | null; note: string | null;
+  summary: PortfolioSummaryDto; positions: PortfolioPositionDto[]; closed: PortfolioClosedLotDto[];
+  allocation: PortfolioAllocationDto; byYear: PortfolioYearDto[];
+}
+export interface PortfolioListItemDto {
+  id: string; name: string; baseCurrency: string; tracksCash: boolean; benchmark: string | null; note: string | null; sortOrder: number;
+  summary: PortfolioSummaryDto;
+}
+export type PortfolioTxType = 'buy' | 'sell' | 'dividend' | 'deposit' | 'withdrawal' | 'fee';
+export interface PortfolioTransactionDto {
+  id: string; type: PortfolioTxType; date: string; symbol: string | null; name: string | null; quantity: number; price: number;
+  fees: number; amount: number; currency: string; lotId: string | null; note: string | null; cashEffect: number; splitFactor: number;
+}
+export interface SavePortfolioTransactionRequest {
+  type: PortfolioTxType; date: string; symbol?: string | null; quantity?: number | null; price?: number | null; fees?: number | null;
+  amount?: number | null; lotId?: string | null; note?: string | null;
+}
+export interface SavePortfolioRequest { name?: string; baseCurrency?: string; tracksCash?: boolean; benchmark?: string; note?: string; }
+export interface PortfolioSeriesPoint { date: string; value: number; invested: number; gain: number; twr: number; bench: number | null; estimated: boolean; }
+export interface PortfolioRangeStat { range: string; from: string; returnPct: number | null; benchmarkPct: number | null; gain: number; estimated: boolean; }
+export interface PortfolioPerformanceDto { baseCurrency: string; benchmark: string | null; pricedFrom: string | null; points: PortfolioSeriesPoint[]; stats: PortfolioRangeStat[]; }
+export interface InstrumentDetailDto {
+  instrument: InstrumentDto; closes: { date: string; close: number }[]; splits: { date: string; from: number; to: number; source: string }[];
+  trades: { portfolio: string; type: 'buy' | 'sell'; date: string; quantity: number; price: number }[]; high52: number | null; low52: number | null;
+}
+export interface WatchlistItemDto {
+  id: string; title: string; instrument: InstrumentDto | null; reason: string | null; priority: number | null; targetPrice: number | null;
+  toTargetPct: number | null; heldQuantity: number; createdAt: string;
+}
+export interface SaveWatchlistRequest { symbol?: string | null; title?: string | null; reason?: string | null; priority?: number | null; targetPrice?: number | null; }
+export interface InstrumentSearchResult { symbol: string; name: string; type: string; exchange: string | null; currency: string; known: boolean; }
+export interface PortfolioRefreshResult { polygonConfigured: boolean; liveConfigured: boolean; closeDate: string | null; closesUpdated: number; liveUpdated: number; notes: string[]; }

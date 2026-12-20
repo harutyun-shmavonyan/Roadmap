@@ -72,8 +72,91 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
     public DbSet<ReadingFeedback> ReadingFeedback => Set<ReadingFeedback>();
     public DbSet<ReadingSettings> ReadingSettings => Set<ReadingSettings>();
 
+    // Portfolio tab (Investing/): the ledger and the market data it is read against.
+    public DbSet<Portfolio> Portfolios => Set<Portfolio>();
+    public DbSet<Instrument> Instruments => Set<Instrument>();
+    public DbSet<InstrumentPrice> InstrumentPrices => Set<InstrumentPrice>();
+    public DbSet<InstrumentSplit> InstrumentSplits => Set<InstrumentSplit>();
+    public DbSet<PortfolioTransaction> PortfolioTransactions => Set<PortfolioTransaction>();
+    public DbSet<WatchlistItem> Watchlist => Set<WatchlistItem>();
+    public DbSet<FxRate> FxRates => Set<FxRate>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        // ─── Portfolio tab ───
+        // Money and share counts are numeric(20,8): a cent, a fractional share and a 0.00001 quote
+        // all fit, and nothing is ever a float.
+        modelBuilder.Entity<Portfolio>(e =>
+        {
+            e.ToTable("portfolios"); e.HasKey(p => p.Id);
+            e.Property(p => p.Name).HasMaxLength(100).IsRequired();
+            e.Property(p => p.BaseCurrency).HasMaxLength(3).IsRequired();
+            e.Property(p => p.Benchmark).HasMaxLength(20);
+            e.Property(p => p.Note).HasMaxLength(1000);
+        });
+        modelBuilder.Entity<Instrument>(e =>
+        {
+            e.ToTable("instruments"); e.HasKey(i => i.Id);
+            e.Property(i => i.Symbol).HasMaxLength(20).IsRequired();
+            e.HasIndex(i => i.Symbol).IsUnique();
+            e.Property(i => i.Name).HasMaxLength(200).IsRequired();
+            e.Property(i => i.Type).HasMaxLength(16).IsRequired();
+            e.Property(i => i.Exchange).HasMaxLength(32);
+            e.Property(i => i.Currency).HasMaxLength(3).IsRequired();
+            e.Property(i => i.PriceSource).HasMaxLength(16).IsRequired();
+            e.Property(i => i.Sector).HasMaxLength(200);
+            e.Property(i => i.LastPrice).HasPrecision(20, 8);
+            e.Property(i => i.PrevClose).HasPrecision(20, 8);
+            e.Property(i => i.LastPriceSource).HasMaxLength(32);
+            e.Property(i => i.SyncError).HasMaxLength(500);
+        });
+        modelBuilder.Entity<InstrumentPrice>(e =>
+        {
+            e.ToTable("instrument_prices"); e.HasKey(p => new { p.InstrumentId, p.Date });
+            e.Property(p => p.Close).HasPrecision(20, 8);
+            e.HasOne<Instrument>().WithMany().HasForeignKey(p => p.InstrumentId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<InstrumentSplit>(e =>
+        {
+            e.ToTable("instrument_splits"); e.HasKey(s => s.Id);
+            e.Property(s => s.From).HasPrecision(20, 8);
+            e.Property(s => s.To).HasPrecision(20, 8);
+            e.Property(s => s.Source).HasMaxLength(16).IsRequired();
+            e.HasIndex(s => new { s.InstrumentId, s.ExDate }).IsUnique();
+            e.HasOne<Instrument>().WithMany().HasForeignKey(s => s.InstrumentId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<PortfolioTransaction>(e =>
+        {
+            e.ToTable("portfolio_transactions"); e.HasKey(t => t.Id);
+            e.Property(t => t.Type).HasMaxLength(16).IsRequired();
+            e.Property(t => t.Quantity).HasPrecision(20, 8);
+            e.Property(t => t.Price).HasPrecision(20, 8);
+            e.Property(t => t.Fees).HasPrecision(20, 8);
+            e.Property(t => t.Amount).HasPrecision(20, 8);
+            e.Property(t => t.Note).HasMaxLength(1000);
+            e.HasIndex(t => new { t.PortfolioId, t.Date });
+            e.HasOne<Portfolio>().WithMany().HasForeignKey(t => t.PortfolioId).OnDelete(DeleteBehavior.Cascade);
+            // An instrument with trades cannot be deleted from under them.
+            e.HasOne<Instrument>().WithMany().HasForeignKey(t => t.InstrumentId).OnDelete(DeleteBehavior.Restrict);
+            // Deleting a buy that a sell names is refused by the ledger check first; if it ever got
+            // through, the sell falls back to first-in-first-out rather than pointing at nothing.
+            e.HasOne<PortfolioTransaction>().WithMany().HasForeignKey(t => t.LotId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<WatchlistItem>(e =>
+        {
+            e.ToTable("watchlist_items"); e.HasKey(w => w.Id);
+            e.Property(w => w.Title).HasMaxLength(200).IsRequired();
+            e.Property(w => w.Reason).HasMaxLength(2000);
+            e.Property(w => w.TargetPrice).HasPrecision(20, 8);
+            e.HasOne<Instrument>().WithMany().HasForeignKey(w => w.InstrumentId).OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<FxRate>(e =>
+        {
+            e.ToTable("fx_rates"); e.HasKey(r => new { r.Currency, r.Date });
+            e.Property(r => r.Currency).HasMaxLength(3);
+            e.Property(r => r.PerEur).HasPrecision(20, 8);
+        });
+
         modelBuilder.Entity<ReadingEvaluation>(e => {
             e.ToTable("reading_evaluations"); e.HasKey(x => x.Id);
             e.HasIndex(x => x.EvaluationKey).IsUnique(); e.Property(x => x.EvaluationKey).HasMaxLength(200);

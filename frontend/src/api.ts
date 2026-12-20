@@ -13,7 +13,10 @@ import type { RoadmapSummary, RoadmapTree, NodeDto, CreateNodeRequest, Actionabl
   CourseSummaryDto, CourseDetailDto, LessonDetailDto, CourseEventDto, CourseResumeDto,
   CourseStatus, LessonStatus,
   ExperienceDto, ExperienceImageDto, ExperienceStatus, SaveExperienceRequest,
-  SignalRunDto, SignalRunSummaryDto, SignalDto, SprintExperienceSchedule } from './types';
+  SignalRunDto, SignalRunSummaryDto, SignalDto, SprintExperienceSchedule,
+  PortfolioDto, PortfolioListItemDto, PortfolioTransactionDto, SavePortfolioTransactionRequest, SavePortfolioRequest,
+  PortfolioPerformanceDto, InstrumentDetailDto, InstrumentDto, WatchlistItemDto, SaveWatchlistRequest, InstrumentSearchResult,
+  PortfolioRefreshResult } from './types';
 
 const B = '/api/roadmaps';
 
@@ -343,6 +346,29 @@ export const api = {
   deleteMeal: (id: string) => req<void>(`/api/meals/${id}`, { method: 'DELETE' }),
 
   // The food log (global — what was eaten each day, with the day's totals). Newest day first.
+  // Portfolio tab
+  listPortfolios: () => req<PortfolioListItemDto[]>('/api/portfolio/portfolios'),
+  getPortfolio: (id: string) => req<PortfolioDto>(`/api/portfolio/portfolios/${id}`),
+  createPortfolio: (body: SavePortfolioRequest) => req<PortfolioDto>('/api/portfolio/portfolios', { method: 'POST', body: JSON.stringify(body) }),
+  updatePortfolio: (id: string, body: SavePortfolioRequest) => req<PortfolioDto>(`/api/portfolio/portfolios/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePortfolio: (id: string) => req<void>(`/api/portfolio/portfolios/${id}?force=true`, { method: 'DELETE' }),
+  getPortfolioPerformance: (id: string) => req<PortfolioPerformanceDto>(`/api/portfolio/portfolios/${id}/performance`),
+  getPortfolioTransactions: (id: string) => req<PortfolioTransactionDto[]>(`/api/portfolio/portfolios/${id}/transactions`),
+  addPortfolioTransaction: (id: string, body: SavePortfolioTransactionRequest) =>
+    req<PortfolioTransactionDto>(`/api/portfolio/portfolios/${id}/transactions`, { method: 'POST', body: JSON.stringify(body) }),
+  updatePortfolioTransaction: (txId: string, body: SavePortfolioTransactionRequest) =>
+    req<PortfolioTransactionDto>(`/api/portfolio/transactions/${txId}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deletePortfolioTransaction: (txId: string) => req<void>(`/api/portfolio/transactions/${txId}`, { method: 'DELETE' }),
+  searchInstruments: (q: string) => req<{ results: InstrumentSearchResult[]; note: string | null }>(`/api/portfolio/instruments/search?q=${encodeURIComponent(q)}`),
+  getInstrument: (symbol: string, days = 0) => req<InstrumentDetailDto>(`/api/portfolio/instruments/${encodeURIComponent(symbol)}?days=${days}`),
+  setInstrumentPrice: (symbol: string, price: number, date?: string) =>
+    req<InstrumentDto>(`/api/portfolio/instruments/${encodeURIComponent(symbol)}/price`, { method: 'POST', body: JSON.stringify({ price, date }) }),
+  getWatchlist: () => req<WatchlistItemDto[]>('/api/portfolio/watchlist'),
+  addWatchlistItem: (body: SaveWatchlistRequest) => req<WatchlistItemDto>('/api/portfolio/watchlist', { method: 'POST', body: JSON.stringify(body) }),
+  updateWatchlistItem: (id: string, body: SaveWatchlistRequest) => req<WatchlistItemDto>(`/api/portfolio/watchlist/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteWatchlistItem: (id: string) => req<void>(`/api/portfolio/watchlist/${id}`, { method: 'DELETE' }),
+  refreshPortfolioPrices: () => req<PortfolioRefreshResult>('/api/portfolio/refresh', { method: 'POST' }),
+
   getFoodLog: (from: string, to: string) => req<FoodLogDayDto[]>(`/api/food-log?from=${from}&to=${to}`),
   createFoodLogEntry: (body: SaveFoodLogEntryRequest) => req<FoodLogEntryDto>('/api/food-log', { method: 'POST', body: JSON.stringify(body) }),
   updateFoodLogEntry: (id: string, body: SaveFoodLogEntryRequest) => req<FoodLogEntryDto>(`/api/food-log/${id}`, { method: 'PUT', body: JSON.stringify(body) }),

@@ -553,6 +553,72 @@ allowed, each with its distance from the last close, the size and the time stop.
 numbered step per link with its source chips and the lag to the next step; a step with no facts is marked as the one
 the card is betting on, and "What would break it" closes the chain in red. Older runs show the one-line chain.
 
+## Portfolio tab — stocks and ETFs (2026-12-20)
+
+Replaces the user's "Assets" Google Sheet for stocks and ETFs (their call: "a real good product with charts and
+positions, and MCP tools"). `#/portfolio`; backend in `backend/Investing/`, REST `/api/portfolio/*`
+(`PortfolioEndpoints.cs`), MCP `PortfolioMcpTools.cs` (22 tools), frontend `PortfolioPage.tsx` / `PortfolioViews.tsx` /
+`PortfolioCharts.tsx` / `portfolio.css`. **This repo is public: no holding, amount or date of the user's ever goes in
+it** — the import ran from a scratch script against the API and was not committed.
+
+- **The ledger is the truth.** `portfolio_transactions` (buy, sell, dividend, deposit, withdrawal, fee) is stored exactly
+  as it happened; positions, lots, realised and unrealised gain, cash, the value series and every return are computed by
+  `PortfolioLogic` on each read. Nothing is a stored running total, so an edited or back-dated trade just changes the answer.
+- **Lots.** Every buy is a lot. A sell closes the lot it names (`LotId`, specific identification — the sheet was kept
+  that way) or, with none, the oldest open ones (FIFO). `ValidateAsync` judges the ledger as it would stand after a write
+  and refuses an oversell, a sale before its buy, and deleting a buy a sale needs — REST and MCP alike (`PortfolioWrites`).
+- **Splits never rewrite the ledger.** A trade is stored in the share count of its own day ("as the broker confirmed it");
+  reading scales it by the splits after it (`SplitFactor`), which is the share count the stored closes are in. Splits come
+  from the provider (fetched in the request that creates an instrument, then a daily market-wide check) or by hand
+  (`add_instrument_split`). `InstrumentSplit.PricesAdjusted` says whether the closes stored before the split are already on
+  the new count: true for anything fetched after it (the provider adjusts at query time), otherwise
+  `ApplyDueSplitsAsync` rescales them once, on the split's day. Getting that flag wrong doubles or halves a chart.
+- **Two kinds of portfolio** (`TracksCash`). With deposits and withdrawals recorded there is a cash balance and the money
+  from outside is the deposits; a negative balance is shown as a warning ("a deposit is missing"), never hidden. With trades
+  only, each buy is money in and each sale money out. Returns are computed the same way on both: **time-weighted** (the
+  `Twr` index — flows do not move it, so it is the one compared with the benchmark) and **money-weighted** (`Xirr`, null
+  under 90 days of history or while a position has no price).
+- **Benchmark** is an instrument's symbol (default VOO), compared as a price return — dividends are in neither side
+  unless recorded. Where the benchmark's stored prices begin later than the range, the tab says so and compares over the
+  days both exist.
+- **"Since the sale"** on every closed lot: the price now against the price sold at, on the same shares. This is the
+  sheet's "was selling OK" tab, computed for every sale instead of kept by hand.
+- **Watchlist** (`watchlist_items`): a ticker with a reason, a priority and a target, or an idea in words with no ticker.
+  Shared by all portfolios.
+
+**Prices — documented sources only, and nothing depends on them answering** (Screener's data policy, applied here; the
+user asked to avoid Yahoo, and no Yahoo endpoint is used). `MarketData.cs`:
+- **Polygon.io**, free plan, `POLYGON_API_KEY`: end-of-day closes for every US stock and ETF in one request per date
+  (grouped daily), two years of split-adjusted history per symbol, splits, the ticker directory (search, name, stock/ETF,
+  exchange, SIC industry, listing date). **Five requests a minute**: `RateGate` holds background work to four so a search or
+  Refresh never waits behind a backfill. The key rides in a header, never a URL. **No intraday on this plan.**
+- **ECB** reference rates (public XML, read as a stream — the runtime heap is capped at 128 MB): fetched only once a second
+  currency is in use; a trade converts at the fix of its own day.
+- **Finnhub**, optional, `FINNHUB_API_KEY`: the price during the session (60 requests a minute). Not set as of 2026-12-20,
+  so "current" is the last close and the header says "Close of <date>". The code path was tested only against a local
+  stand-in (`FINNHUB_BASE_URL`), never the real API — check the first live refresh when a key is added.
+- **Manual**: an instrument no provider covers (anything outside the US) has `PriceSource = manual` and keeps the price
+  it was given (`set_instrument_price`, or "Set price" on the position). `import_price_history` loads closes for it, or
+  for the years before the free plan's two.
+- Every close is stored (`instrument_prices`), so the tab renders from Postgres with every provider down.
+  `MarketDataService` (a `BackgroundService`) backfills new instruments, fetches each day's closes after the US close,
+  applies splits, updates FX; it wakes on a kick or every five minutes. `MARKET_DATA_BACKGROUND=false` turns it off.
+  `get_market_data_status` / `GET /api/portfolio/status` says what is configured, stored, pending and failing.
+- **Days before stored prices begin** are drawn between the user's own trade prices (`PriceSeries`), flagged `estimated`
+  when more than 5% of that day's value is such a guess, and shown dashed with a sentence under the chart.
+- Three things found while building it, each of which silently corrupts data if undone: Polygon's daily bars are stamped
+  02:00, 04:00 or 05:00 UTC, so the bar's day is its **UTC date** (`BarDate`; subtracting New York's offset moved some a
+  day back); **tickers are reused** — a provider's history for a symbol runs through whatever held it before, so closes
+  before `Instrument.ListedOn` are dropped; and the US close is found without the tz database (`UsMarketClock`), since the
+  runtime image has none.
+
+**The tab.** A hero value, a row of figures, then Overview (value vs money put in, or return vs benchmark; range chips;
+a table twin; allocation as ranked bars; biggest moves; by year), Positions (sortable; a row opens the price chart with
+the user's buys and sells on it, the average cost, and the lots), Closed, Transactions ("With a note" finds every row the
+import had to assume something about) and Watchlist. Charts are SVG, no library, to the dataviz method the palette comes
+from: one y-axis (money and percent are two modes), a crosshair with one tooltip for every series, ←/→ on the keyboard,
+gains never by colour alone (sign and arrow always). `--pf-s1` / `--pf-s2` are the validated blue/orange pair.
+
 ## Phones — one scroller per tab (2026-11-13)
 
 Below 768px each tab scrolls as one page between the top of the screen and the bottom bar; its

@@ -155,6 +155,13 @@ export const NAV_ICON: Record<string, ReactNode> = {
     </S>
   ),
   // Experiences — a peak with the sun over it: somewhere to go.
+  // Portfolio — a whole, with the slice you are looking at pulled out.
+  portfolio: (
+    <S>
+      <path d="M11 4.2A8.8 8.8 0 1 0 19.8 13H11z" fill="var(--ic-portfolio)" />
+      <path d="M13.2 2.4a8.4 8.4 0 0 1 8.4 8.4h-8.4z" fill="var(--ic-portfolio)" opacity=".6" />
+    </S>
+  ),
   experiences: (
     <S>
       <circle cx="17" cy="7" r="3" fill="var(--ic-experiences)" opacity=".6" />

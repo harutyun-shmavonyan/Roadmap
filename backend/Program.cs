@@ -63,6 +63,14 @@ builder.Services.AddHostedService<BlobMaintenanceService>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<Roadmap.Api.Reading.ReadingService>();
 
+// Portfolio tab: market data (Polygon end-of-day, ECB rates, optional Finnhub live quotes). The
+// clients and their rate gate are singletons; the worker fills history and fetches each day's closes.
+builder.Services.AddSingleton(Roadmap.Api.Investing.MarketDataSettings.FromEnvironment());
+builder.Services.AddSingleton<Roadmap.Api.Investing.PolygonClient>();
+builder.Services.AddSingleton<Roadmap.Api.Investing.FinnhubClient>();
+builder.Services.AddSingleton<Roadmap.Api.Investing.MarketData>();
+builder.Services.AddHostedService<Roadmap.Api.Investing.MarketDataService>();
+
 builder.Services.AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)
     .WithToolsFromAssembly(typeof(RoadmapMcpTools).Assembly);
@@ -165,6 +173,7 @@ app.MapFlashcardEndpoints();
 app.MapSignalEndpoints();
 app.MapStorageEndpoints();
 app.MapReadingEndpoints();
+app.MapPortfolioEndpoints();
 
 // OAuth for the MCP door: discovery, client registration, the sign-in page and the token endpoint.
 app.MapOAuthEndpoints(oauth, issuer);
