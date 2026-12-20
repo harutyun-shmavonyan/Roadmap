@@ -218,6 +218,18 @@ export interface NewsletterSummaryDto {
   id: string; issueDate: string; title: string; coveredFrom: string; coveredUntil: string;
   itemCount: number; isRead: boolean; readOn: string | null; createdAt: string; updatedAt: string;
 }
+/** The reader's rating of one story, on the newsletter's own bands — the agent's calibration set. */
+export type NewsletterBand = 'must' | 'high' | 'scan' | 'context' | 'cut';
+export interface NewsletterRatingDto {
+  key: string; url: string; title: string; category: string | null; source: string | null; storyDate: string | null;
+  summary: string | null; modelScore: number | null; band: NewsletterBand; bandLabel: string; bandMin: number;
+  bandMax: number; bandTarget: number; note: string | null; issueDate: string | null; createdAt: string; updatedAt: string;
+}
+/** PUT body: band required the first time; afterwards null keeps it. note: null keeps, '' clears. */
+export interface RateNewsletterStoryRequest {
+  url: string; band?: NewsletterBand | null; title?: string; category?: string; source?: string; storyDate?: string;
+  summary?: string; modelScore?: number | null; note?: string | null; issueDate?: string;
+}
 /** Where the next run picks up, and how wide a window it should cover. */
 export interface NewsletterCursorDto {
   lastReadDate: string | null; latestIssueDate: string | null; since: string; sinceDate: string;

@@ -340,6 +340,22 @@ public static class RoadmapEndpoints
             return Results.Ok(NewsletterLogic.ToSummary(n));
         });
 
+        // The reader's ratings of stories — the newsletter agent's calibration set (NewsletterRatingLogic).
+        newsletters.MapGet("/ratings", async (string? category, RoadmapDbContext db) =>
+            Results.Ok(await NewsletterRatingLogic.ListAsync(db, category)));
+
+        newsletters.MapPut("/ratings", async (RateNewsletterStoryRequest req, RoadmapDbContext db) =>
+        {
+            var (error, rating, _) = await NewsletterRatingLogic.UpsertAsync(db, req);
+            return error is not null ? Results.BadRequest(error) : Results.Ok(rating);
+        });
+
+        newsletters.MapDelete("/ratings", async (string? url, RoadmapDbContext db) =>
+        {
+            if (string.IsNullOrWhiteSpace(url)) return Results.BadRequest("url is required.");
+            return await NewsletterRatingLogic.DeleteAsync(db, url) ? Results.NoContent() : Results.NotFound();
+        });
+
         // ===== Nutrition (global — the meal book behind the Nutrition tab) =====
         // Full CRUD: unlike vocab/jobs these are written straight from the UI.
         var meals = app.MapGroup("/api/meals").WithTags("Meals").RequireAuthorization();

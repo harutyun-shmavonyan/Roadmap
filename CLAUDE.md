@@ -420,6 +420,18 @@ posts which slice of the frame is on screen (`--nl-top`, `--nl-vh`, `data-nl-fra
 edition's root), to which the edition's `.modal` / `.mbox` (the Details modal, `position: fixed`,
 which in a full-height frame centred on the middle of the whole document) are pinned.
 
+**Rating stories for calibration (2026-12-20, the user's call).** Every story card carries "Your rating" buttons
+on the newsletter's own bands — 90+ (`must`), 80s (`high`), 70s (`scan`), 60s (`context`), Cut — and a "Why?"
+note. They are added by `RATE_SHIM` in `NewsletterPage.tsx`, not by the renderer, so every edition already
+published has them; the sandboxed frame posts `__nlRate` and the page saves through REST
+(`GET/PUT/DELETE /api/newsletters/ratings`, upsert by URL: band required the first time, then null keeps; note
+null keeps, "" clears). Ratings live in `newsletter_ratings`, keyed by the normalised URL
+(`NewsletterRatingLogic.KeyOf`, mirrored by `nlKey` in the shim), so a story keeps its rating across the editions it
+appears in, and they are **never pruned** with the editions. MCP: `get_newsletter_ratings` (with a per-band
+`calibration` of what the newsletter had scored the reader's picks), `rate_newsletter_story`,
+`delete_newsletter_rating`. The skill calls `get_newsletter_ratings` before it scores: a rated story keeps its band
+(a cut one never comes back), every other story is scored against the nearest rated ones, and each note is a rule.
+
 **The skill's source is `skills/ai-engineering-daily/`** — like the other skills, the copy Claude
 runs is synced from the user's account, so a change here has to be uploaded there. Editions come in
 eight categories (agent tips & workflows, coding agents & IDEs, models & APIs, agents & MCP, RAG &

@@ -41,6 +41,7 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
     public DbSet<NewsletterIssue> NewsletterIssues => Set<NewsletterIssue>();
     public DbSet<NewsletterUpload> NewsletterUploads => Set<NewsletterUpload>();
     public DbSet<NewsletterUploadPart> NewsletterUploadParts => Set<NewsletterUploadPart>();
+    public DbSet<NewsletterRating> NewsletterRatings => Set<NewsletterRating>();
     public DbSet<SignalRun> SignalRuns => Set<SignalRun>();
     public DbSet<Signal> Signals => Set<Signal>();
     public DbSet<OAuthClient> OAuthClients => Set<OAuthClient>();
@@ -536,6 +537,23 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
             e.Property(p => p.Html).HasColumnType("text");
             // A part number sent again replaces the part, so a retried call cannot duplicate it.
             e.HasIndex(p => new { p.UploadId, p.PartNumber }).IsUnique();
+        });
+
+        // The reader's ratings of newsletter stories — the agent's calibration set (see NewsletterRating).
+        modelBuilder.Entity<NewsletterRating>(e =>
+        {
+            e.ToTable("newsletter_ratings");
+            e.HasKey(r => r.Key);
+            e.Property(r => r.Key).HasMaxLength(2048);
+            e.Property(r => r.Url).HasMaxLength(2048).IsRequired();
+            e.Property(r => r.Title).HasMaxLength(512).IsRequired();
+            e.Property(r => r.Category).HasMaxLength(32);
+            e.Property(r => r.Source).HasMaxLength(256);
+            e.Property(r => r.StoryDate).HasMaxLength(32);
+            e.Property(r => r.Summary).HasColumnType("text");
+            e.Property(r => r.Band).HasMaxLength(16).IsRequired();
+            e.Property(r => r.Note).HasMaxLength(2000);
+            e.HasIndex(r => r.UpdatedAt);
         });
 
         // OAuth for the MCP door (see OAuthServer): registered clients, the codes between the sign-in

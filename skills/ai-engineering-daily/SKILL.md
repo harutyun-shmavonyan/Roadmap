@@ -35,6 +35,15 @@ Spawn **ten subagents in a single message** so they run concurrently. Each retur
 
 Dedupe across clusters first; the same story routinely arrives from three agents. Keep the best URL.
 
+**Calibrate on the reader's own ratings first.** Before scoring anything, call the Roadmap tool `get_newsletter_ratings` (no arguments). It returns every story the reader rated with the buttons under each card, in the newsletter's own bands (`must` 90+, `high` 80s, `scan` 70s, `context` 60s, `cut` = should not have been shown), each with the card as he saw it, what the newsletter had scored it (`modelScore`) and often a `note` saying why, plus a `calibration` summary per band (`modelTooLow` / `modelTooHigh` are the misses to correct). These are his judgments, and they outrank yours:
+
+1. **A rated story keeps its rating.** Match by URL (ignore `www.`, a trailing slash and `utm_` parameters). Score it inside its band (`must` 90-100, `high` 80-89, `scan` 70-79, `context` 60-69), and never show a `cut` story again.
+2. **Every other story is scored against the rated ones.** Before giving a score, find the two or three rated stories most like it (same category first, then same kind: release, postmortem, tip, benchmark) and ask whether it is better or worse for him than those. A story at least as good as one he rated `must` is 90+ — do not keep the top of the scale empty because 90 feels rare.
+3. **Each note is a rule about the reader**, not about that one story ("I don't use Azure", "security issues in my stack are always must-read", "vendor benchmarks are noise"). Apply it to every story it covers.
+4. **Use the calibration summary.** If a band shows many `modelTooLow`, the newsletter has been underscoring that kind of story; move the scale, not just the rated stories.
+
+If the tool is not there or returns no ratings, score as below and say so in the final message. In the final message, say how many ratings were used and how many rated stories came back in this edition.
+
 Score every surviving candidate **0-100 by judgment** on **one shared scale**. Never use keyword rules, regex, or a formula — the scoring is the product. Weigh:
 
 - **Relevance** to AI engineering practice and to his stack (.NET/C#, Python, AWS data infra, ClickHouse, MCP, agents, evals, local-first inference).

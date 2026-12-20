@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type RefObject } from 'react';
-import type { NewsletterSummaryDto } from './types';
+import type { NewsletterSummaryDto, NewsletterRatingDto, NewsletterBand } from './types';
 import { api } from './api';
 
 // "2026-09-15" -> "15.09.2026"
@@ -47,8 +47,59 @@ const FRAME_SHIM =
   `addEventListener('message',function(e){var v=e.data&&e.data.__nlViewport;if(!v||e.source!==parent)return;` +
   `de.style.setProperty('--nl-top',v.top+'px');de.style.setProperty('--nl-vh',v.height+'px')});})();<\/script>`;
 
+// Rating buttons, added to every story card of any edition (old ones too) by this shim rather than by the
+// renderer, so nothing has to be re-published. The frame is sandboxed and cannot call the API, so a click is
+// posted here (`__nlRate`) and this page saves it; the stored ratings come back as `__nlRatings`. The bands are
+// the newsletter agent's own (NewsletterRatingLogic.Bands) and the agent reads every rating before it scores.
+// `nlKey` mirrors NewsletterRatingLogic.KeyOf — the identity of a story across editions.
+const RATE_SHIM =
+  `<style>.nlr{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px;padding-top:9px;border-top:1px dashed var(--card-border)}` +
+  `.nlr-l{font-size:11.5px;font-weight:600;color:var(--text-muted);margin-right:2px}` +
+  `.nlr-b{font:inherit;font-size:12px;font-weight:700;padding:3px 10px;min-height:28px;border-radius:999px;border:1px solid var(--card-border);` +
+  `background:transparent;color:var(--text-muted);cursor:pointer}.nlr-b.act{border-color:transparent}` +
+  `.nlr-b.b9{background:#0f7a42;color:#fff}.nlr-b.b8{background:var(--b8-bg);color:var(--b8-fg)}` +
+  `.nlr-b.b7{background:var(--b7-bg);color:var(--b7-fg)}.nlr-b.b6{background:var(--b6-bg);color:var(--b6-fg)}` +
+  `.nlr-b.nlr-cut.act{background:var(--warn);color:#fff}` +
+  `.nlr-n{flex:1 1 220px;min-width:0;font:inherit;font-size:12.5px;padding:5px 9px;border-radius:8px;border:1px solid var(--card-border);` +
+  `background:var(--card-bg);color:var(--text)}</style>` +
+  `<script>(function(){` +
+  `var B=[['must','90+','b9','Must read'],['high','80s','b8','High value'],['scan','70s','b7','Worth a scan'],` +
+  `['context','60s','b6','Context only'],['cut','Cut','nlr-cut','Should not be in the newsletter']];` +
+  `var byKey={},byUrl={};` +
+  `function nlKey(u){try{var x=new URL(u);var h=x.hostname.toLowerCase().replace(/^www\\./,'');` +
+  `var q=x.search.replace(/^\\?/,'').split('&').filter(function(p){return p&&!/^utm_/i.test(p)}).join('&');` +
+  `return x.protocol.toLowerCase()+'//'+h+(x.port?':'+x.port:'')+x.pathname.replace(/\\/+$/,'')+(q?'?'+q:'')}catch(e){return String(u||'').trim().toLowerCase()}}` +
+  `function info(a){var t=a.querySelector('a.title');if(!t)return null;var b=a.querySelector('.badge'),sec=a.closest('section.cat'),` +
+  `m=a.querySelector('.meta'),s=a.querySelector('.summary-text'),meta=m?m.textContent:'',parts=meta.split('\\u00b7');` +
+  `return{url:t.getAttribute('href'),title:t.textContent.trim(),category:sec&&sec.id?sec.id.replace(/^c-/,''):'',` +
+  `source:(parts.length>1?parts.slice(0,-1).join('\\u00b7'):meta).trim(),storyDate:parts.length>1?parts[parts.length-1].trim():'',` +
+  `summary:s?s.textContent.trim():'',modelScore:b?parseInt(b.textContent,10):null}}` +
+  `function cur(bar){return byKey[bar.getAttribute('data-k')]||byUrl[bar.__i.url]}` +
+  `function send(m){try{parent.postMessage({__nlRate:m},'*')}catch(e){}}` +
+  `function paint(){Array.prototype.forEach.call(document.querySelectorAll('.nlr'),function(bar){var r=cur(bar);` +
+  `Array.prototype.forEach.call(bar.querySelectorAll('.nlr-b'),function(btn){var k=btn.getAttribute('data-band');` +
+  `var b=B.filter(function(x){return x[0]===k})[0];btn.className='nlr-b'+(r&&r.band===k?' '+b[2]+' act':'');` +
+  `btn.setAttribute('aria-pressed',r&&r.band===k?'true':'false')});` +
+  `var n=bar.querySelector('.nlr-n');n.style.display=r?'':'none';if(document.activeElement!==n)n.value=r&&r.note||''})}` +
+  `Array.prototype.forEach.call(document.querySelectorAll('article.entry'),function(a){var i=info(a),c=a.querySelector('.content');` +
+  `if(!i||!c||a.querySelector('.nlr'))return;var bar=document.createElement('div');bar.className='nlr';bar.__i=i;` +
+  `bar.setAttribute('data-k',nlKey(i.url));bar.innerHTML='<span class="nlr-l">Your rating</span>'+B.map(function(b){` +
+  `return '<button type="button" class="nlr-b" data-band="'+b[0]+'" title="'+b[3]+'">'+b[1]+'</button>'}).join('')+` +
+  `'<input class="nlr-n" type="text" maxlength="2000" placeholder="Why? (optional \\u2014 the agent reads this)">';c.appendChild(bar)});` +
+  `document.addEventListener('click',function(e){var btn=e.target&&e.target.closest&&e.target.closest('.nlr-b');if(!btn)return;` +
+  `e.preventDefault();var bar=btn.closest('.nlr'),i=bar.__i,k=bar.getAttribute('data-k'),band=btn.getAttribute('data-band'),r=cur(bar);` +
+  `if(r&&r.band===band){delete byKey[k];delete byUrl[i.url];send({clear:true,url:i.url})}` +
+  `else{byKey[k]={band:band,note:r?r.note:''};send({url:i.url,band:band,info:i})}paint()});` +
+  `document.addEventListener('change',function(e){var n=e.target;if(!n||!n.classList||!n.classList.contains('nlr-n'))return;` +
+  `var bar=n.closest('.nlr'),r=cur(bar);if(!r)return;r.note=n.value;send({url:bar.__i.url,note:n.value})});` +
+  `document.addEventListener('keydown',function(e){var n=e.target;if(e.key==='Enter'&&n&&n.classList&&n.classList.contains('nlr-n'))n.blur()});` +
+  `addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data&&e.data.__nlRatings;if(!d||!d.forEach)return;` +
+  `byKey={};byUrl={};d.forEach(function(r){var v={band:r.band,note:r.note||''};byKey[r.key]=v;byUrl[r.url]=v});paint()});` +
+  `paint();send({ready:true});})();<\/script>`;
+
 function withShim(html: string): string {
-  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, FRAME_SHIM + '</body>') : html + FRAME_SHIM;
+  const shim = FRAME_SHIM + RATE_SHIM;
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, shim + '</body>') : html + shim;
 }
 
 // Open the edition full-screen in a new browser tab via a blob URL. It was fetched with the
@@ -59,21 +110,60 @@ function openInNewTab(html: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-type FrameMessage = { __nlHeight?: unknown; __nlScrollTo?: unknown };
+type FrameMessage = { __nlHeight?: unknown; __nlScrollTo?: unknown; __nlRate?: unknown };
+
+// What the rating shim posts: `ready` when its buttons are in place, a band (with the card's details) when one is
+// picked, `clear` when the active band is clicked again, or a note on its own.
+type RateMessage = {
+  ready?: boolean; clear?: boolean; url?: string; band?: NewsletterBand; note?: string;
+  info?: { title?: string; category?: string; source?: string; storyDate?: string; summary?: string; modelScore?: number | null };
+};
 
 // The edition in a sandboxed frame that grows to its content, so the page (not the frame) scrolls.
 // `pane` is that scrolling page and `bar` its sticky header, which a scrolled-to target and the
 // visible slice reported to the edition both have to clear.
-function EditionFrame({ html, pane, bar }: {
+function EditionFrame({ html, pane, bar, issueDate, onRatings }: {
   html: string; pane: RefObject<HTMLDivElement>; bar: RefObject<HTMLDivElement>;
+  issueDate: string; onRatings: (all: NewsletterRatingDto[]) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(600);
   const srcDoc = useMemo(() => withShim(html), [html]);
+
+  // The stored ratings, sent into the frame so its buttons show them; re-sent after every save, so a
+  // failed save puts the buttons back the way the server has them.
+  const pushRatings = useCallback(async () => {
+    try {
+      const all = await api.getNewsletterRatings();
+      onRatings(all);
+      frame.current?.contentWindow?.postMessage({ __nlRatings: all.map(r => ({ key: r.key, url: r.url, band: r.band, note: r.note })) }, '*');
+    } catch { /* the buttons keep what was clicked; the next load corrects them */ }
+  }, [onRatings]);
+
+  const rate = useCallback(async (m: RateMessage) => {
+    if (m.ready) { await pushRatings(); return; }
+    if (!m.url) return;
+    try {
+      if (m.clear) await api.deleteNewsletterRating(m.url);
+      else if (m.band) {
+        const i = m.info ?? {};
+        await api.rateNewsletterStory({
+          url: m.url, band: m.band, title: i.title, category: i.category, source: i.source, storyDate: i.storyDate,
+          summary: i.summary, modelScore: typeof i.modelScore === 'number' && isFinite(i.modelScore) ? i.modelScore : null,
+          issueDate,
+        });
+      } else if (typeof m.note === 'string') await api.rateNewsletterStory({ url: m.url, note: m.note });
+    } catch (err) {
+      console.error('Saving the rating failed', err);
+    }
+    await pushRatings();
+  }, [issueDate, pushRatings]);
+
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const d: FrameMessage = e.data && typeof e.data === 'object' ? e.data : {};
+      if (d.__nlRate && typeof d.__nlRate === 'object') void rate(d.__nlRate as RateMessage);
       const h = d.__nlHeight;
       if (typeof h === 'number' && isFinite(h) && h > 0) {
         // Ignore jitter within the slack we add, so our height and the reported one can't chase
@@ -91,7 +181,7 @@ function EditionFrame({ html, pane, bar }: {
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
-  }, [pane, bar]);
+  }, [pane, bar, rate]);
 
   // Tell the edition which slice of it is on screen, on every scroll, resize and reload.
   useEffect(() => {
@@ -141,6 +231,7 @@ export function NewsletterPage() {
   const [html, setHtml] = useState<{ id: string; body: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [rated, setRated] = useState<NewsletterRatingDto[] | null>(null);
   const pane = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
 
@@ -205,6 +296,9 @@ export function NewsletterPage() {
             <span>published {published(issue.issueDate)}</span>
             {issue.itemCount > 0 && <><span>·</span><span>{issue.itemCount} stories</span></>}
             {issue.isRead && issue.readOn && <><span>·</span><span style={{ color: 'var(--accent)', fontWeight: 600 }}>✓ Read {fmtDate(issue.readOn)}</span></>}
+            {rated && rated.length > 0 && <><span>·</span>
+              <span title="Stories you rated with the buttons under each card. The newsletter agent reads all of them before it scores the next edition.">
+                {rated.length} rated for calibration</span></>}
           </div>
         </div>
         <button className="btn btn-sm" disabled={!shownHtml} onClick={() => shownHtml && openInNewTab(shownHtml)}
@@ -216,7 +310,7 @@ export function NewsletterPage() {
       </div>
 
       {shownHtml ? (
-        <EditionFrame html={shownHtml} pane={pane} bar={bar} />
+        <EditionFrame html={shownHtml} pane={pane} bar={bar} issueDate={issue.issueDate} onRatings={setRated} />
       ) : (
         <div style={{ padding: 24, color: 'var(--text-muted)', fontSize: 14 }}>Rendering…</div>
       )}

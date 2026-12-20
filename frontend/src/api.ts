@@ -6,7 +6,7 @@ import type { RoadmapSummary, RoadmapTree, NodeDto, CreateNodeRequest, Actionabl
   NodeSubPointDto, ScheduleSubPointDto, NoteDto,
   FlashcardDto, FlashcardPromptDto, FlashcardStatsDto, FlashcardMemoryDto, FlashcardSessionDto, FlashcardGrade, FlashcardReviewResultDto, FlashcardPromptState,
   ArticleSummaryDto, ArticleDto, ArticleImageDto, ArticleFormat,
-  NewsletterSummaryDto, NewsletterCursorDto,
+  NewsletterSummaryDto, NewsletterCursorDto, NewsletterRatingDto, RateNewsletterStoryRequest,
   JobRunDto, JobRunSummaryDto,
   VocabEntryDto, VocabStatsDto,
   MealDto, MealSlot, SaveMealRequest, FoodLogDayDto, FoodLogEntryDto, SaveFoodLogEntryRequest, NutritionTargetDto,
@@ -305,6 +305,13 @@ export const api = {
   getNewsletterCursor: () => req<NewsletterCursorDto>('/api/newsletters/cursor'),
   markNewsletterRead: (id: string) => req<NewsletterSummaryDto>(`/api/newsletters/${id}/read`, { method: 'POST' }),
   markNewsletterUnread: (id: string) => req<NewsletterSummaryDto>(`/api/newsletters/${id}/unread`, { method: 'POST' }),
+
+  // The reader's ratings of stories (the newsletter agent reads them before it scores).
+  getNewsletterRatings: () => req<NewsletterRatingDto[]>('/api/newsletters/ratings'),
+  rateNewsletterStory: (body: RateNewsletterStoryRequest) =>
+    req<NewsletterRatingDto>('/api/newsletters/ratings', { method: 'PUT', body: JSON.stringify(body) }),
+  deleteNewsletterRating: (url: string) =>
+    req<void>(`/api/newsletters/ratings?url=${encodeURIComponent(url)}`, { method: 'DELETE' }),
 
   // The edition as a document, fetched with the bearer token so it can be framed or opened in a tab.
   getNewsletterHtml: async (id: string): Promise<string> => {

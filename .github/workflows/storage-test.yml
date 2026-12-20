@@ -44,7 +44,9 @@ jobs:
           dotnet restore
           dotnet build -c Debug --no-restore -v q
           if ! dotnet ef migrations has-pending-model-changes --no-build; then
-            name="${MIGRATION_NAME:-BlobStorageKeys}"
+            # Named by a "Migration-Name: <Name>" line in the pushed commit's message; otherwise dated.
+            name=$(git log -1 --format=%B | sed -n 's/^Migration-Name: *\([A-Za-z0-9_]*\).*/\1/p' | head -n1)
+            name="${name:-ModelChanges$(date -u +%Y%m%d%H%M)}"
             dotnet ef migrations add "$name" --no-build
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
