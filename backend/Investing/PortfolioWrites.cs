@@ -110,18 +110,22 @@ public static class PortfolioWrites
     {
         if (prices.Count == 0) return (null, "prices is empty.");
         var rows = new List<(Guid, DateOnly, decimal)>();
+        var skipped = 0;
         foreach (var p in prices)
         {
             if (!PortfolioLogic.TryParseDate(p.Date, out var date)) return (null, $"'{p.Date}' is not a yyyy-MM-dd date.");
             if (p.Close <= 0) return (null, $"the close on {p.Date} must be above zero.");
+            // Same rule as the provider backfill: before its listing day the ticker was something else.
+            if (inst.ListedOn is DateOnly listed && date < listed) { skipped++; continue; }
             rows.Add((inst.Id, date, p.Close));
         }
+        if (rows.Count == 0) return (null, $"every close is before {inst.Symbol}'s listing day ({PortfolioLogic.D(inst.ListedOn!.Value)}).");
         await MarketData.UpsertClosesAsync(db, rows, ct);
         await MarketData.ApplyLatestCloseAsync(db, inst, ct);
         await db.SaveChangesAsync(ct);
         var stored = await db.InstrumentPrices.Where(p => p.InstrumentId == inst.Id).GroupBy(p => 1)
             .Select(g => new { count = g.Count(), from = g.Min(p => p.Date), to = g.Max(p => p.Date) }).FirstAsync(ct);
-        return (new { symbol = inst.Symbol, written = rows.Count, stored = stored.count, from = PortfolioLogic.D(stored.from), to = PortfolioLogic.D(stored.to) }, null);
+        return (new { symbol = inst.Symbol, written = rows.Count, skippedBeforeListing = skipped, stored = stored.count, from = PortfolioLogic.D(stored.from), to = PortfolioLogic.D(stored.to) }, null);
     }
 
     public static async Task<(object? Result, string? Error)> AddSplitAsync(RoadmapDbContext db, MarketData market, Instrument inst, SaveSplitRequest req, CancellationToken ct = default)

@@ -39,6 +39,7 @@ export function PortfolioPage() {
   const [bookForm, setBookForm] = useState<'new' | 'edit' | null>(null);
   const [txKey, setTxKey] = useState(0);
   const [watchCount, setWatchCount] = useState<number | null>(null);
+  const [providerOff, setProviderOff] = useState(false);
 
   useEffect(() => { localStorage.setItem('portfolio.view', view); }, [view]);
   useEffect(() => { if (activeId) localStorage.setItem('portfolio.active', activeId); }, [activeId]);
@@ -64,6 +65,7 @@ export function PortfolioPage() {
       await load();
       try {
         const r = await api.refreshPortfolioPrices();
+        if (live) setProviderOff(!r.polygonConfigured);
         if (live && (r.closesUpdated > 0 || r.liveUpdated > 0)) await load();
       } catch { /* the stored prices are still on screen */ }
     })();
@@ -78,6 +80,7 @@ export function PortfolioPage() {
     setBusy(true); setRefreshNote(null);
     try {
       const r = await api.refreshPortfolioPrices();
+      setProviderOff(!r.polygonConfigured);
       await load();
       const what = r.liveUpdated > 0 ? `${r.liveUpdated} live quotes` : r.closesUpdated > 0 ? `${r.closesUpdated} closes for ${dateLabel(r.closeDate)}` : 'Already up to date';
       setRefreshNote([what, ...r.notes.filter(n => !n.startsWith('Prices are end-of-day'))].join(' · '));
@@ -111,7 +114,12 @@ export function PortfolioPage() {
       <div className="pf-body m-flow">
         <div className="pf-inner">
           {error && <div className="pf-warning">Could not load: {error}</div>}
-          {refreshNote && <div className="pf-note">{refreshNote}</div>}
+          {providerOff && (
+            <div className="pf-warning">
+              Automatic prices are off: the server has no POLYGON_API_KEY. What you see is the last price stored for each holding; new closes will not arrive until the key is set.
+            </div>
+          )}
+          {refreshNote && !providerOff && <div className="pf-note">{refreshNote}</div>}
 
           {list && list.length === 0 && (
             <div className="pf-empty">
