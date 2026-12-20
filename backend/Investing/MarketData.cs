@@ -32,6 +32,8 @@ public sealed record MarketDataSettings(
 {
     public bool HasPolygon => !string.IsNullOrWhiteSpace(PolygonKey);
     public bool HasFinnhub => !string.IsNullOrWhiteSpace(FinnhubKey);
+    /// <summary>Some provider can price a US ticker: new instruments are priced automatically rather than by hand.</summary>
+    public bool HasAny => HasPolygon || HasFinnhub;
 
     public static MarketDataSettings FromEnvironment()
     {
@@ -330,6 +332,8 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
     readonly SemaphoreSlim _refreshLock = new(1, 1);
     /// <summary>Instruments a day's file had no close for (halted, delisted): not asked for again for that day.</summary>
     readonly Dictionary<Guid, DateOnly> _absentOn = new();
+    /// <summary>Instruments the live source answered nothing for: not a reason to keep asking out of hours.</summary>
+    readonly HashSet<Guid> _noLiveQuote = new();
     readonly SemaphoreSlim _kick = new(0, 1);
 
     /// <summary>Wake the worker now (an instrument was just added).</summary>
@@ -340,6 +344,13 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
 
     public async Task<TickerInfo?> LookupAsync(string symbol, CancellationToken ct) =>
         settings.HasPolygon ? await polygon.DetailsAsync(symbol, interactive: true, ct) : null;
+
+    /// <summary>With only the live source configured there is no directory to look a ticker up in; a quote coming back is the proof it exists.</summary>
+    public async Task<bool> HasLiveQuoteAsync(string symbol, CancellationToken ct)
+    {
+        try { return settings.HasFinnhub && await finnhub.QuoteAsync(symbol, ct) is not null; }
+        catch (Exception e) when (e is MarketDataException or HttpRequestException or TaskCanceledException or JsonException) { throw new MarketDataException(e.Message); }
+    }
 
     public async Task<List<TickerInfo>> SearchAsync(string query, CancellationToken ct) =>
         settings.HasPolygon ? await polygon.SearchAsync(query, interactive: true, ct) : [];
@@ -399,8 +410,8 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
             var instruments = await db.Instruments.Where(i => i.PriceSource == "polygon").ToListAsync(ct);
             if (instruments.Count == 0) return new RefreshResult(settings.HasPolygon, settings.HasFinnhub, null, 0, 0, ["No instruments are priced by a provider yet."]);
 
-            if (!settings.HasPolygon) notes.Add("POLYGON_API_KEY is not set: end-of-day closes are not fetched.");
-            else
+            if (!settings.HasPolygon && !settings.HasFinnhub) notes.Add("No price source is configured (POLYGON_API_KEY or FINNHUB_API_KEY): prices are not fetched.");
+            if (settings.HasPolygon)
             {
                 var now = DateTime.UtcNow;
                 var target = UsMarketClock.LastCloseDate(now);
@@ -434,15 +445,25 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
                 }
             }
 
-            if (settings.HasFinnhub && (Status.LastLiveAt is null || DateTime.UtcNow - Status.LastLiveAt > TimeSpan.FromSeconds(60)))
+            // Live quotes: during the session at most once a minute; out of hours once after the
+            // close (that quote IS the close) and then not again until the next session — unless
+            // something was just added and has no price at all.
+            var nowUtc = DateTime.UtcNow;
+            var lastClose = Due(UsMarketClock.LastCloseDate(nowUtc, 0)).AddMinutes(10);
+            var wanted = UsMarketClock.IsRegularSession(nowUtc)
+                ? Status.LastLiveAt is null || nowUtc - Status.LastLiveAt > TimeSpan.FromSeconds(60)
+                : Status.LastLiveAt is null || Status.LastLiveAt < lastClose
+                  || instruments.Any(i => i.LastPrice is null && !_noLiveQuote.Contains(i.Id));
+            if (settings.HasFinnhub && wanted)
             {
                 var failures = 0;
+                var quoted = new System.Collections.Concurrent.ConcurrentBag<(Guid Id, DateOnly Day, decimal Price)>();
                 await Parallel.ForEachAsync(instruments, new ParallelOptions { MaxDegreeOfParallelism = 6, CancellationToken = ct }, async (i, token) =>
                 {
                     try
                     {
                         var q = await finnhub.QuoteAsync(i.Symbol, token);
-                        if (q is null) return;
+                        if (q is null) { lock (_noLiveQuote) _noLiveQuote.Add(i.Id); return; }
                         var day = UsMarketClock.Today(q.At);
                         // Never let an older live quote replace a newer stored close.
                         if (i.LastPriceDate is DateOnly have && have > day) return;
@@ -451,6 +472,7 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
                         i.LastPriceDate = day;
                         i.LastPriceAt = q.At;
                         i.LastPriceSource = "finnhub";
+                        quoted.Add((i.Id, day, q.Price));
                         Interlocked.Increment(ref live);
                     }
                     catch (Exception e) when (e is MarketDataException or HttpRequestException or TaskCanceledException or JsonException)
@@ -459,6 +481,10 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
                     }
                 });
                 await db.SaveChangesAsync(ct);
+                // The quote is also the day's row in the price history: it moves with the session and
+                // is the close once the session ends, so the charts keep growing on this source alone.
+                // An official end-of-day close for the same day, when one is fetched, overwrites it.
+                await UpsertClosesAsync(db, quoted.Select(q => (q.Id, q.Day, q.Price)), ct);
                 Status.LastLiveAt = DateTime.UtcNow;
                 if (failures > 0) notes.Add($"{failures} live quote(s) failed.");
             }
@@ -715,20 +741,24 @@ public sealed class MarketDataService(IServiceScopeFactory scopes, MarketData ma
                     catch (Exception e) when (e is MarketDataException or HttpRequestException or TaskCanceledException or XmlException) { market.Status.Fail("fx", e); log.LogWarning("Portfolio FX sync failed: {Message}", e.Message); }
                 }
 
-                if (s.HasPolygon)
+                if (s.HasAny)
                 {
                     // Quotes first: one request prices everything, so a fresh deploy shows numbers
                     // before the per-symbol backfill has got anywhere.
                     var session = UsMarketClock.IsRegularSession(now);
                     var every = s.HasFinnhub && session ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(15);
                     // …or straight away when something has just been added and has no price at all
-                    // (RefreshQuotesAsync itself does nothing when there is nothing left to ask for).
+                    // (RefreshQuotesAsync itself asks a provider only for what is worth asking).
                     var unpriced = await db.Instruments.AnyAsync(i => i.PriceSource == "polygon" && i.LastPriceDate == null, stop);
                     if (now - lastQuotes > every || unpriced)
                     {
                         lastQuotes = now;
                         await market.RefreshQuotesAsync(db, interactive: false, stop);
                     }
+                }
+
+                if (s.HasPolygon)
+                {
 
                     var pending = await db.Instruments
                         .Where(i => i.PriceSource == "polygon" && (i.HistorySyncedAt == null || i.SplitsSyncedAt == null))

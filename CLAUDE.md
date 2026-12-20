@@ -594,9 +594,16 @@ user asked to avoid Yahoo, and no Yahoo endpoint is used). `MarketData.cs`:
   Refresh never waits behind a backfill. The key rides in a header, never a URL. **No intraday on this plan.**
 - **ECB** reference rates (public XML, read as a stream — the runtime heap is capped at 128 MB): fetched only once a second
   currency is in use; a trade converts at the fix of its own day.
-- **Finnhub**, optional, `FINNHUB_API_KEY`: the price during the session (60 requests a minute). Not set as of 2026-12-20,
-  so "current" is the last close and the header says "Close of <date>". The code path was tested only against a local
-  stand-in (`FINNHUB_BASE_URL`), never the real API — check the first live refresh when a key is added.
+- **Finnhub**, optional, `FINNHUB_API_KEY`: the price during the session (the user, 2026-12-20: "I want to see the
+  current day as well"). **Enough on its own**: each refresh also writes the quote as that day's row in
+  `instrument_prices` (it is the close once the session ends; an official Polygon close for the day overwrites it), a new
+  ticker is accepted when a quote comes back for it (no directory, so its name stays the ticker until edited), and the
+  tab re-reads once a minute while on screen. What Finnhub alone lacks: history before the key was added, automatic
+  splits, name search. Quotes are asked for at most once a minute in the session and once after the close, not all
+  night. The code path was tested only against a local stand-in (`FINNHUB_BASE_URL`), never the real API — check
+  `get_market_data_status` after the first live refresh. `summary.live` is true only while the US session is open.
+  Yahoo was looked at again the same day and left out: its endpoints answered 429 to a client that names itself, and
+  getting through means posing as a browser.
 - **Manual**: an instrument no provider covers (anything outside the US) has `PriceSource = manual` and keeps the price
   it was given (`set_instrument_price`, or "Set price" on the position). `import_price_history` loads closes for it, or
   for the years before the free plan's two.

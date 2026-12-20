@@ -40,6 +40,7 @@ export function PortfolioPage() {
   const [txKey, setTxKey] = useState(0);
   const [watchCount, setWatchCount] = useState<number | null>(null);
   const [providerOff, setProviderOff] = useState(false);
+  const [liveOn, setLiveOn] = useState(false);
 
   useEffect(() => { localStorage.setItem('portfolio.view', view); }, [view]);
   useEffect(() => { if (activeId) localStorage.setItem('portfolio.active', activeId); }, [activeId]);
@@ -65,7 +66,7 @@ export function PortfolioPage() {
       await load();
       try {
         const r = await api.refreshPortfolioPrices();
-        if (live) setProviderOff(!r.polygonConfigured);
+        if (live) { setProviderOff(!r.polygonConfigured && !r.liveConfigured); setLiveOn(r.liveConfigured); }
         if (live && (r.closesUpdated > 0 || r.liveUpdated > 0)) await load();
       } catch { /* the stored prices are still on screen */ }
     })();
@@ -74,13 +75,27 @@ export function PortfolioPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // With a live source the tab keeps itself current: once a minute while it is on screen. The
+  // server asks the provider only during the session (and once after the close), so this is cheap.
+  useEffect(() => {
+    if (!liveOn) return;
+    const timer = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const r = await api.refreshPortfolioPrices();
+        if (r.liveUpdated > 0 || r.closesUpdated > 0) await load();
+      } catch { /* keep what is on screen */ }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [liveOn, load]);
+
   const switchTo = (id: string) => { if (id !== activeId) { setData(null); setPerf(null); load(id); } };
 
   const refresh = async () => {
     setBusy(true); setRefreshNote(null);
     try {
       const r = await api.refreshPortfolioPrices();
-      setProviderOff(!r.polygonConfigured);
+      setProviderOff(!r.polygonConfigured && !r.liveConfigured); setLiveOn(r.liveConfigured);
       await load();
       const what = r.liveUpdated > 0 ? `${r.liveUpdated} live quotes` : r.closesUpdated > 0 ? `${r.closesUpdated} closes for ${dateLabel(r.closeDate)}` : 'Already up to date';
       setRefreshNote([what, ...r.notes.filter(n => !n.startsWith('Prices are end-of-day'))].join(' · '));
@@ -116,7 +131,7 @@ export function PortfolioPage() {
           {error && <div className="pf-warning">Could not load: {error}</div>}
           {providerOff && (
             <div className="pf-warning">
-              Automatic prices are off: the server has no POLYGON_API_KEY. What you see is the last price stored for each holding; new closes will not arrive until the key is set.
+              Automatic prices are off: the server has no price source key (FINNHUB_API_KEY for live prices, POLYGON_API_KEY for daily closes). What you see is the last price stored for each holding.
             </div>
           )}
           {refreshNote && !providerOff && <div className="pf-note">{refreshNote}</div>}

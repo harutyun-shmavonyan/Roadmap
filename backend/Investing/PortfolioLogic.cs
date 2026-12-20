@@ -360,7 +360,8 @@ public static class PortfolioLogic
                 marketValue += v; pricedCost += cost;
                 if (inst.LastPriceDate is DateOnly d && (asOf is null || d > asOf)) asOf = d;
                 if (inst.LastPriceAt is DateTime at && (quotedAt is null || at > quotedAt)) quotedAt = at;
-                live |= inst.LastPriceSource == "finnhub";
+                // "Live" is a claim about now: a quote taken during a session that has since ended is a close.
+                live |= inst.LastPriceSource == "finnhub" && UsMarketClock.IsRegularSession(DateTime.UtcNow);
             }
             else unpriced.Add(inst.Symbol);
             costBasis += cost;
@@ -737,11 +738,21 @@ public static class PortfolioLogic
             if (info is null)
                 return (null, $"'{s}' is not a US-listed stock or ETF the price provider knows. For anything else, create the instrument first with a name, a currency and price source 'manual'.");
         }
+        else if (market.Settings.HasFinnhub)
+        {
+            // No directory on this source: the name stays the ticker until it is edited.
+            bool known;
+            try { known = await market.HasLiveQuoteAsync(s, ct); }
+            catch (MarketDataException e) { return (null, $"could not look {s} up: {e.Message}"); }
+            if (!known)
+                return (null, $"the price source has no quote for '{s}'. For anything it does not cover, create the instrument first with a name, a currency and price source 'manual'.");
+        }
         var inst = new Instrument
         {
             Id = Guid.NewGuid(), Symbol = s, Name = info?.Name is { Length: > 0 } n ? n : s, Type = info?.Type ?? "stock",
             Exchange = info?.Exchange, Currency = info?.Currency ?? "USD", Sector = info?.Sector,
-            PriceSource = market.Settings.HasPolygon ? "polygon" : "manual",
+            // "polygon" in this column means "priced by whichever provider is configured"; it predates the second one.
+            PriceSource = market.Settings.HasAny ? "polygon" : "manual",
             ListedOn = info?.ListedOn,
             DetailsSyncedAt = info is null ? null : DateTime.UtcNow,
         };
@@ -762,7 +773,7 @@ public static class PortfolioLogic
         var created = inst is null;
         if (inst is null)
         {
-            inst = new Instrument { Id = Guid.NewGuid(), Symbol = s, Name = s, PriceSource = req.PriceSource is null && market.Settings.HasPolygon ? "polygon" : "manual" };
+            inst = new Instrument { Id = Guid.NewGuid(), Symbol = s, Name = s, PriceSource = req.PriceSource is null && market.Settings.HasAny ? "polygon" : "manual" };
             db.Instruments.Add(inst);
         }
         if (req.Name is not null) { if (req.Name.Trim().Length == 0) return (null, "name cannot be empty."); inst.Name = req.Name.Trim(); }

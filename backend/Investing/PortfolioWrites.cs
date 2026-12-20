@@ -154,7 +154,7 @@ public static class PortfolioWrites
             providers = new
             {
                 polygon = market.Settings.HasPolygon ? "configured (end-of-day closes, history, splits, ticker directory)" : "not configured: set POLYGON_API_KEY",
-                finnhub = market.Settings.HasFinnhub ? "configured (live quotes during the session)" : "not configured: prices are the last close; set FINNHUB_API_KEY for live quotes",
+                finnhub = market.Settings.HasFinnhub ? "configured (live quotes during the session; each day's last quote is stored as its close)" : "not configured: prices are the last close; set FINNHUB_API_KEY for live quotes",
                 ecb = "public reference rates, fetched when a second currency is in use",
             },
             marketOpen = UsMarketClock.IsRegularSession(DateTime.UtcNow),
