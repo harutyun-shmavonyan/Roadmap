@@ -137,7 +137,9 @@ public sealed record Caller(string Kind, string Actor, AccessLevel Level)
         var need = Access.MethodLevel(method);
         if (Level < need)
             return $"This credential has {Access.Name(Level)} access; {method} needs {Access.Name(need)}.";
-        if (AllowedPaths.Count > 0 && !AllowedPaths.Any(p => path.StartsWithSegments(p, StringComparison.OrdinalIgnoreCase)))
+        // /api/auth/check is how a script asks "is my key still good"; every key may ask.
+        if (AllowedPaths.Count > 0 && !path.StartsWithSegments("/api/auth")
+            && !AllowedPaths.Any(p => path.StartsWithSegments(p, StringComparison.OrdinalIgnoreCase)))
             return $"This key is limited to: {string.Join(", ", AllowedPaths)}.";
         return null;
     }

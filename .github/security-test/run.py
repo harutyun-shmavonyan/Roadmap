@@ -282,6 +282,8 @@ try:
     check(anon.req("GET", "/api/security", headers=bearer(admin_key))[0] == 403, "even an admin key cannot reach the Security endpoints")
     check(anon.req("GET", "/api/roadmaps", headers=bearer(scout_key))[0] == 403, "path-limited key: other paths refused")
     check(anon.req("GET", "/api/job-runs", headers=bearer(scout_key))[0] == 200, "path-limited key: its own path allowed")
+    check(anon.req("GET", "/api/auth/check", headers=bearer(scout_key))[0] == 200 and anon.req("GET", "/api/auth/check", headers=bearer("rk_nope"))[0] == 401,
+          "any live key can ask whether it is still good; a made-up one cannot")
     s, r = owner.req("POST", "/api/security/keys", {"name": "bad", "access": "read", "tools": ["delete_note"]}, headers={"Origin": BASE})
     check(s == 400, "a key cannot list a tool above its access level")
 

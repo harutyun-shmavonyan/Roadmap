@@ -21,20 +21,21 @@ follow it, and `get-deployment-diagnosis` explains a failed one.
   `redeploy` is not it — that re-runs an old build. In an auto-mode session the permission
   classifier may refuse the Railway *reads* (`list-deployments`, `get-logs`) as "Production Deploy"
   while allowing the connect; the live checks below are the proof that works regardless.
-- **Verify, do not assume.** Look at production for something the change added. Since 2026-10-24
-  `/mcp` needs a key (see Auth), so `tools/list` over JSON-RPC works only with `MCP_SECRET` or the
-  signed-in Roadmap connector; without either, the public surface is the proof — the hashed bundle
-  that `index.html` names (grep it for a string the change added) or an anonymous endpoint such as
-  `/.well-known/oauth-protected-resource`. On 2026-09-26 an image push looked done while production
+- **Verify, do not assume.** Look at production for something the change added. `/mcp` needs a key
+  (see Auth), so `tools/list` over JSON-RPC works only with an API key or the signed-in Roadmap
+  connector; without either, the public surface is the proof — the hashed bundle that `index.html`
+  names (grep it for a string the change added) or an anonymous endpoint such as
+  `/api/auth/state` or `/.well-known/oauth-protected-resource`. On 2026-09-26 an image push looked done while production
   was still a day-old build.
 - Every push to `master` rebuilds, docs included (`*.md` is outside the image via `.dockerignore`, so
   a docs-only push is a wasted but harmless build). Keep docs changes in the same push as code when
   you can.
 - The build ships the **committed tree**, not the working tree: uncommitted edits never deploy.
 - Rollback: the Railway MCP `redeploy` tool with a previous `deploymentId`, or revert on `master`.
-- The service's variables (`AUTH_PASSWORD`, `DATABASE_URL`, `JWT_SECRET`, and since 2026-11-09 the
-  `BLOB_*` bucket references — see File storage) are untouched by the source switch; `PORT` is
-  injected by Railway.
+- The service's variables (`AUTH_PASSWORD`, `DATABASE_URL`, `JWT_SECRET`, since 2026-11-09 the
+  `BLOB_*` bucket references — see File storage — and, for Google sign-in, `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_EMAIL` — see Auth) are untouched by the source switch;
+  `PORT` is injected by Railway. The app does not start without `JWT_SECRET`.
 - The `build and push image` workflow (`.github/workflows/deploy-image.yml`, from the Stock Signals
   branch) still builds and pushes `h317280/roadmap-app` on GitHub's runners, but Railway no longer
   pulls that image — it is a spare artifact, not the deploy path.
@@ -85,50 +86,113 @@ call to move them: "store those in bucket").
   also runs `dotnet ef` (these sessions have no .NET SDK): a model change with no migration gets one
   generated and committed back to the branch, then the check must pass.
 
-## Auth — REST tokens, MCP sign-in (OAuth) and the MCP secret (2026-10-20, OAuth 2026-10-24)
+## Auth — sign-in, sessions, API keys and the MCP door (rebuilt 2026-12-22)
 
-Two doors, two keys, one principal ("owner"):
+The user's call ("make the Roadmap app secure… SSO with Google and with 2FA… a difficulty bar for the
+password… best practice for all MCPs… do all"). Everything lives in `backend/Auth/`; `SecurityService`
+owns the rules so REST, the OAuth pages and `/mcp` cannot drift on who is signed in or what a
+credential may do. One principal ("owner"). The proof is `.github/security-test/run.py` (124 checks;
+it starts the app itself against an empty database and a stand-in for Google — never production).
 
-- **`/api/*`** takes a bearer JWT (HS256, `JWT_SECRET`, 30 days by default). `POST /api/auth/login`
-  mints one from `AUTH_PASSWORD`; so does the MCP tool **`issue_api_token`** (`days` 1–90), through
-  the same `TokenIssuer` (`backend/Auth/TokenIssuer.cs`), so the two are interchangeable. The tool
-  exists for sessions that start with nothing on disk — a claude.ai chat, a Claude Code web
-  session — where the Roadmap connector is present but the password is not: the agent calls
-  `issue_api_token`, writes `ROADMAP_TOKEN=<token>` to `~/.config/roadmap/credentials.env`, and the
-  Finder scripts (`roadmap_client.py`, `attach-cvs.py`, `preflight.py`) use it instead of logging
-  in. The password path still works everywhere it did.
-- **`/mcp`** takes either of two keys, and **answers 401 to everything else** (since 2026-10-24;
-  it used to be open whenever `MCP_SECRET` was unset). Whoever reaches `/mcp` has every write tool
-  *and* `issue_api_token`, and the URL is in this public repo. Neither key is ever read from the URL
-  (the MCP spec forbids tokens in query strings).
-  - **OAuth sign-in** — how claude.ai, ChatGPT and Claude Code connect (the user's call:
-    "log in from Claude or ChatGPT being redirected to Roadmap"). `backend/Auth/OAuthServer.cs` is
-    a small OAuth 2.1 authorization server built to the MCP authorization spec: the 401 carries
-    `WWW-Authenticate: Bearer resource_metadata=…`; `/.well-known/oauth-protected-resource[/mcp]`
-    (RFC 9728) and `/.well-known/oauth-authorization-server` (RFC 8414) describe it; clients
-    register themselves at `/oauth/register` (RFC 7591), so a connector is added with **the URL
-    alone, OAuth client fields left blank**; `/oauth/authorize` is the Roadmap sign-in page (the
-    `AUTH_PASSWORD`, PKCE S256 required, the return host shown); `/oauth/token` swaps the code for
-    a 24-hour access token (a `TokenIssuer` JWT whose audience is the `/mcp` resource — a REST
-    token is refused on `/mcp`) and a 90-day refresh token, rotated on every use with a two-minute
-    grace for a lost response. Codes, refresh tokens and client secrets are stored hashed
-    (`oauth_clients`, `oauth_authorization_codes`, `oauth_refresh_tokens`).
-    - **Redirects go only to** https on claude.ai, claude.com, chatgpt.com, chat.openai.com,
-      platform.openai.com, or loopback on any port (Claude Code, local tools); a registration's
-      other addresses are dropped, and one with none allowed is refused. Registration is open because it grants
-      nothing, and the allowlist is what keeps a code from being sent to a site that tricked you
-      into signing in. Another client's host goes in `OAUTH_REDIRECT_HOSTS` (comma-separated).
-    - Ten wrong passwords in fifteen minutes close the sign-in page for the rest of the window
-      (global, in memory — a restart clears it). No `AUTH_PASSWORD` → the page refuses.
-    - The base URL comes from the request (`X-Forwarded-Proto`, which Railway sets) unless
-      `PUBLIC_URL` is set; the issuer, the resource and every token's audience follow it.
-    - Signing every connector out: delete the rows of `oauth_refresh_tokens` (access tokens die
-      within 24 hours); rotating `JWT_SECRET` kills access tokens at once, REST tokens too.
-  - **`MCP_SECRET`**, a static key for headless callers that cannot stop to sign in:
-    `Authorization: Bearer <secret>` or `X-Api-Key: <secret>`, compared in constant time.
-    Finder's `import-run.py` sends it from `$MCP_SECRET`; the scheduled job-scout environment
-    needs that variable alongside `AUTH_PASSWORD`. Unset = no static key, OAuth only.
-  - `MCP_OPEN=true` opens `/mcp` to anyone — local development only, never on Railway.
+**Every route needs a sign-in unless it says `AllowAnonymous`** (`FallbackPolicy` in `Program.cs`).
+Until this change the default was open, and eleven groups that never asked — tasks, nodes, sprints,
+sprint goals, work logs, week plans, schedule blocks, custom logs, task projects, habits, sprint
+habits — answered anyone who knew a roadmap id, and the seeded roadmap's id is a constant in
+`Seeding/`. Confirmed against production on 2026-12-22 (an anonymous GET returned 76 tasks). A new
+endpoint group is closed without anyone remembering to close it; an unknown `/api/*` path is a 404
+(401 to a stranger), not the app shell.
+
+**Who is calling** (`Caller`, resolved by `SecurityService.AuthenticateAsync`):
+
+| Credential | Opens | Access |
+|---|---|---|
+| Session cookie (`__Host-rm_session`, HttpOnly, Secure, SameSite=Lax; `rm_session` on plain http) | `/api`, the consent page | everything, incl. `/api/security/*` |
+| API key `rk_…` (`Authorization: Bearer`, or `X-Api-Key` on `/mcp`) | `/api` and `/mcp` | its level, and its tool / path lists if it has any |
+| OAuth access token (JWT, audience = the `/mcp` resource, 24 h) | `/mcp` only | the level granted on the consent page |
+| Legacy: 30-day REST JWT, `MCP_SECRET` | `/api` resp. `/mcp` | everything, **while legacy access is on** |
+
+- **Access levels** (`Access.cs`): `roadmap:read` ⊂ `roadmap:write` ⊂ `roadmap:admin`. On `/mcp` a tool's
+  level comes from its name — `get_`/`list_`/`search_` read, `delete_` plus `issue_api_token` and
+  `run_storage_maintenance` admin, the rest write; a tool that breaks the rule goes in the sets at the
+  top of `Access.ToolLevel` (`get_due_flashcard_prompts` parks prompts, so it writes). On REST: GET
+  reads, DELETE is admin, other methods write. The pre-2026-12 scope `roadmap` means admin, so
+  connectors that were already signed in keep what they had.
+- **`/api/security/*` is session-only** (policy `Session`): no key, connector or token can mint or
+  widen a credential, turn two-step sign-in off, or read the audit log.
+- **CSRF**: a session request that changes something must carry the app's own `Origin` (or
+  `Sec-Fetch-Site: same-origin`); CORS is closed. The one cross-origin route is a one-posting CV link.
+
+**Sign-in.** `SignIn.tsx` is the only sign-in screen; the OAuth consent page sends a signed-out browser
+to it (`/?return=/oauth/authorize?…`) and gets it back.
+- **Google** (`GoogleSignIn.cs`, OpenID Connect code flow with PKCE, done on the server): on when
+  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_ALLOWED_EMAIL` are set. The ID token is
+  checked in full (signature against Google's keys, issuer, audience, expiry, nonce, verified email).
+  Only the allowed address gets in, and its Google account id is bound on first use — the same
+  address on a different account is refused. Redirect URI: `<base>/auth/google/callback`. Roadmap
+  issues its own session; a Google token is never used as a Roadmap credential or passed on.
+- **Password**: an Argon2id hash in `auth_settings`, set in the Security tab. **Until one is set there,
+  `AUTH_PASSWORD` is the password** (that is what keeps the owner able to sign in the day this
+  deploys); once set, the variable no longer signs in. The strength bar is zxcvbn run on the server
+  (`Passwords.Strength`), which is also the rule: 12+ characters and score ≥ 3. Changing it needs the
+  current password or an authenticator code, and signs the other browsers out.
+- **Second factor** (TOTP, RFC 6238; `Totp` in `Secrets.cs`): enrolled in the Security tab with a QR
+  code, then required after either first factor. A code is never accepted twice; ten one-time
+  recovery codes stand in for a lost phone. Until it is enrolled, one factor signs in — and the
+  moment it is, a password alone yields no session and no token, so **a script that logs in with
+  `AUTH_PASSWORD` stops working then; give it an API key first** (the tab says so).
+- **Throttle**: ten wrong passwords in fifteen minutes close the password door (global, in memory);
+  second-factor guesses are counted apart, so guessing passwords cannot lock the owner out of a
+  Google sign-in. `/api/auth/login` had no limit at all before this.
+- **Lost a factor** → `AUTH_RECOVERY` on the service, then redeploy (`Recovery.cs`): `totp` (two-step
+  off), `password` (`AUTH_PASSWORD` signs in again), `google` (unbind the account), `all` (all three,
+  every session ended). A value applies once (`totp:2` to repeat). There is no "forgot password" page.
+
+**The MCP door** (`OAuthServer.cs`, `McpAccess.cs`). The OAuth 2.1 server is as before — metadata,
+open registration with the redirect allowlist (claude.ai, claude.com, chatgpt.com, chat.openai.com,
+platform.openai.com, loopback; more via `OAUTH_REDIRECT_HOSTS`), PKCE S256, audience-bound tokens,
+refresh rotation with a two-minute grace — with three changes:
+- `/oauth/authorize` is a **consent page with no password field**: it relies on the app's session
+  (so Google and the second factor apply to connectors too), names the app and where the browser goes
+  next, and the owner picks **Read only / Read and write / Full access**. Read-and-write is
+  preselected and cannot delete. The form is bound to the session and client it was shown to.
+- `tools/list` shows only what the caller's level allows, each tool marked `readOnlyHint` /
+  `destructiveHint` so a client can ask before a delete; `tools/call` refuses the rest with the reason.
+- The client row is the grant: removing a connector in Security → Connected apps ends its access
+  token at once (not in 24 hours) and revokes any key it issued.
+- **`issue_api_token`** now issues an API key: admin level needed to call it; the key is read/write
+  (never delete), 1 day by default and 7 at most, listed and revocable in the Security tab.
+- **API keys** (Security → API keys, `api_keys`): named, hashed, a level, an expiry, optionally limited
+  to named MCP tools and `/api/…` path prefixes — the "Job scout only" preset is `import_job_run` +
+  `/api/job-runs`, which is all Finder's scripts need. They replace `MCP_SECRET`, script logins and
+  the old 90-day tokens.
+- **Legacy access** (`AuthSettings.LegacyAccess`, on by default): old REST JWTs, `MCP_SECRET`, and
+  the `token` in the password login's response. The Security tab shows when each was last used and
+  has the switch; turn it off once nothing has used them. `MCP_OPEN=true` is for a local machine and
+  CI and is **ignored on Railway**.
+- **Audit** (`audit_events`, 180 days): sign-ins and failures, changes to the sign-in settings, keys
+  and connectors, and one row per MCP tool call — who, which tool, whether it worked; never the
+  arguments. Security → Activity.
+
+**Agent-written content.** Markdown rendered into the page goes through `safeHtml` (DOMPurify) first —
+lessons, notes, flashcards, experiences, signals, Markdown articles. Whole HTML documents (HTML
+articles, newsletters) are shown in sandboxed frames, and "Open in new tab" uses `sandboxedTab`
+(`safeHtml.ts`): the tab is a small shell of ours holding the document in a sandboxed frame, because a
+bare blob: URL would run it with the app's origin and the owner's session. The shell relays an
+article's reading position; that is all it accepts from the document.
+
+**One-posting CV links.** `POST /api/job-runs/postings/{id}/cv/link` (`minutes`, 10 by default, 24 h
+at most) → a URL under `/api/public/cv/…` that returns that one PDF with no credential. It exists for
+job-apply's upload script, which runs inside an employer's page: the page gets a link to one file,
+not a bearer token for the app.
+
+**Also**: `JWT_SECRET` (32+ characters) is required outside `ASPNETCORE_ENVIRONMENT=Development` — the
+app refuses to start rather than run on a key that is in this repository; it signs the access tokens
+and the short-lived tickets (`Signer`: Google state, the between-factors ticket, the consent form,
+CV links). Response headers: HSTS, `nosniff`, `X-Frame-Options: DENY`, a short CSP (`object-src`,
+`frame-ancestors` — article frames inherit it, so it cannot restrict scripts), `Referrer-Policy`.
+The base URL still comes from the request (`X-Forwarded-Proto`) unless `PUBLIC_URL` is set.
+Rotating `JWT_SECRET` ends every access token and legacy token at once; sessions and API keys are
+rows, ended from the Security tab (or `AUTH_RECOVERY=all` for sessions).
 
 ## Jobs tab — application tracking
 
@@ -411,8 +475,8 @@ this is a rolling window, not an archive, and `NewsletterLogic` owns both rules 
 endpoints and the MCP tools cannot drift.
 
 The edition is rendered in a sandboxed iframe that auto-sizes to its content (same reason as the
-Articles reader: the pane scrolls, not the frame), and "Open in new tab" hands it over as a blob so
-it stays behind the app's auth. Because the frame never scrolls, the shim in `NewsletterPage.tsx`
+Articles reader: the pane scrolls, not the frame), and "Open in new tab" puts it in a sandboxed tab
+(`sandboxedTab`, see Auth) so it stays behind the app's sign-in without being given the app's origin. Because the frame never scrolls, the shim in `NewsletterPage.tsx`
 relays three things: the height is measured from the root's box (not `scrollHeight`, which never
 drops below the frame's own height, so a filtered edition could not shrink it); an in-page link
 (`href="#…"`) asks the page to scroll the pane to its target, clearing the sticky bar; and the page
@@ -469,7 +533,7 @@ required: a plan is worth saving before it has a place, a date or a picture.
   tool a null argument keeps the stored value and an empty string clears it.
 - **Photos are rows in `experience_images`**, many per experience, their bytes in the bucket (see
   File storage) and never loaded by a list query.
-  The lowest `SortOrder` is the cover. They are fetched with the bearer token and shown from
+  The lowest `SortOrder` is the cover. They are fetched with the session and shown from
   object URLs, like meal photos.
 - **`ImageLogic` is the shared image code** — type sniffing, base64/data-URI decoding, and the
   guarded server-side URL download. Meals and experiences both go through it; `MealLogic` keeps
@@ -733,7 +797,7 @@ Daily checks, streaks and ±2 pts are unchanged (day view, Habits tab, Performan
 
 A separate general-reading tab at `#/reading`; the AI Engineering Newsletter remains unchanged.
 `backend/Reading/ReadingService.cs` owns shared REST/MCP validation and persistence. REST is
-`/api/reading/*` (JWT required); MCP is registered automatically through assembly scanning.
+`/api/reading/*` (sign-in required); MCP is registered automatically through assembly scanning.
 `get_reading_contract` documents the agent JSON shapes; `get_reading_context` returns the news
 checkpoint, settings, weekly topic balance, feedback and evaluation history. The portable workflow
 is `skills/morning-read/SKILL.md`, including provider model tiers and scoring anchors.
