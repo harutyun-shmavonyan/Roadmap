@@ -47,6 +47,11 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
     public DbSet<OAuthClient> OAuthClients => Set<OAuthClient>();
     public DbSet<OAuthAuthorizationCode> OAuthAuthorizationCodes => Set<OAuthAuthorizationCode>();
     public DbSet<OAuthRefreshToken> OAuthRefreshTokens => Set<OAuthRefreshToken>();
+    public DbSet<AuthSettings> AuthSettings => Set<AuthSettings>();
+    public DbSet<AuthRecoveryCode> AuthRecoveryCodes => Set<AuthRecoveryCode>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
     // --- Courses ---
     public DbSet<LessonTemplate> LessonTemplates => Set<LessonTemplate>();
@@ -666,6 +671,61 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
             e.Property(t => t.TokenHash).HasMaxLength(64);
             e.Property(t => t.ClientId).HasMaxLength(64);
             e.HasIndex(t => t.ExpiresAt);
+        });
+
+        // Sign-in and access (see Auth/): the owner's settings (one row), recovery codes, browser
+        // sessions, API keys and the audit log. Secrets are stored hashed, never as issued.
+        modelBuilder.Entity<AuthSettings>(e =>
+        {
+            e.ToTable("auth_settings");
+            e.HasKey(a => a.Id);
+            e.Property(a => a.Id).ValueGeneratedNever();
+            e.Property(a => a.PasswordHash).HasMaxLength(256);
+            e.Property(a => a.TotpSecret).HasMaxLength(64);
+            e.Property(a => a.GoogleSub).HasMaxLength(64);
+            e.Property(a => a.GoogleEmail).HasMaxLength(320);
+            e.Property(a => a.RecoveryApplied).HasMaxLength(128);
+        });
+
+        modelBuilder.Entity<AuthRecoveryCode>(e =>
+        {
+            e.ToTable("auth_recovery_codes");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.CodeHash).HasMaxLength(64);
+        });
+
+        modelBuilder.Entity<AuthSession>(e =>
+        {
+            e.ToTable("auth_sessions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(64);
+            e.Property(x => x.Method).HasMaxLength(16);
+            e.Property(x => x.UserAgent).HasMaxLength(300);
+            e.Property(x => x.Ip).HasMaxLength(64);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+        });
+
+        modelBuilder.Entity<ApiKey>(e =>
+        {
+            e.ToTable("api_keys");
+            e.HasKey(k => k.Id);
+            e.Property(k => k.Name).HasMaxLength(100);
+            e.Property(k => k.Prefix).HasMaxLength(16);
+            e.Property(k => k.KeyHash).HasMaxLength(64);
+            e.Property(k => k.Scopes).HasMaxLength(200);
+            e.Property(k => k.IssuedByClientId).HasMaxLength(64);
+            e.HasIndex(k => k.KeyHash).IsUnique();
+        });
+
+        modelBuilder.Entity<AuditEvent>(e =>
+        {
+            e.ToTable("audit_events");
+            e.HasKey(a => a.Id);
+            e.Property(a => a.Kind).HasMaxLength(48);
+            e.Property(a => a.Actor).HasMaxLength(140);
+            e.Property(a => a.Detail).HasMaxLength(500);
+            e.Property(a => a.Ip).HasMaxLength(64);
+            e.HasIndex(a => a.At);
         });
 
         modelBuilder.Entity<SignalRun>(e =>

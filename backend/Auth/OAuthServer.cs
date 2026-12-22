@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -23,17 +22,20 @@ namespace Roadmap.Api.Auth;
 ///    grants nothing — but only to redirect hosts on <see cref="DefaultRedirectHosts"/> (plus
 ///    <c>OAUTH_REDIRECT_HOSTS</c>) or loopback, so a code can only ever be sent back to Claude,
 ///    ChatGPT or a local tool, never to a site that tricked you into signing in.
-/// 4. <c>/oauth/authorize</c>: the Roadmap sign-in page. The password is the same
-///    <c>AUTH_PASSWORD</c> the app's login takes; PKCE (S256) is required.
+/// 4. <c>/oauth/authorize</c>: the consent page. It takes no password of its own: whoever is not
+///    signed in to Roadmap in this browser is sent to the app's sign-in first (Google or the
+///    password, then the second factor) and comes back. The page says which app is asking and
+///    where the browser goes next, and the owner picks the access level (<see cref="Access"/>).
+///    PKCE (S256) is required.
 /// 5. <c>/oauth/token</c>: code → access token (a JWT whose audience is the MCP resource, see
 ///    <see cref="TokenIssuer.IssueMcpAccess"/>) and a refresh token, rotated on every use.
 ///
-/// The static <c>MCP_SECRET</c> keeps working beside this for headless callers (scheduled
-/// scripts cannot stop to sign in); Program.cs accepts either on /mcp.
+/// Headless callers, which cannot stop to sign in, use an API key instead (Security → API keys).
 /// </summary>
 public static class OAuthServer
 {
-    public const string Scope = "roadmap";
+    /// <summary>What a client is told to ask for. Deleting needs <see cref="Access.AdminScope"/>, granted on the consent page.</summary>
+    static readonly string DefaultScope = Access.ScopeString(AccessLevel.Write);
     /// <summary>How long a rotated refresh token is still honoured, for a client retrying a lost response.</summary>
     public const int RefreshGraceSeconds = 120;
     static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(5);
@@ -51,11 +53,10 @@ public static class OAuthServer
         ["claude.ai", "claude.com", "chatgpt.com", "chat.openai.com", "platform.openai.com"];
 
     /// <summary>
-    /// <c>Password</c> null = <c>AUTH_PASSWORD</c> is unset, and the sign-in page refuses rather
-    /// than accept the development default. <c>PublicUrl</c> overrides the base URL, which is
-    /// otherwise taken from the request (Railway's proxy supplies X-Forwarded-Proto).
+    /// <c>PublicUrl</c> overrides the base URL, which is otherwise taken from the request
+    /// (Railway's proxy supplies X-Forwarded-Proto).
     /// </summary>
-    public sealed record Settings(string? Password, string? PublicUrl, HashSet<string> RedirectHosts)
+    public sealed record Settings(string? PublicUrl, HashSet<string> RedirectHosts)
     {
         public static Settings FromEnvironment()
         {
@@ -64,7 +65,6 @@ public static class OAuthServer
                          .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 hosts.Add(h);
             return new Settings(
-                NullIfEmpty(Environment.GetEnvironmentVariable("AUTH_PASSWORD")),
                 NullIfEmpty(Environment.GetEnvironmentVariable("PUBLIC_URL"))?.TrimEnd('/'),
                 hosts);
         }
@@ -89,7 +89,7 @@ public static class OAuthServer
     /// <summary>The 401 challenge for /mcp: tells the client where the sign-in starts (RFC 9728 §5.1).</summary>
     public static string Challenge(HttpContext ctx, Settings s, bool tokenPresented) =>
         $"Bearer {(tokenPresented ? "error=\"invalid_token\", " : "")}" +
-        $"resource_metadata=\"{BaseUrl(ctx, s)}/.well-known/oauth-protected-resource/mcp\", scope=\"{Scope}\"";
+        $"resource_metadata=\"{BaseUrl(ctx, s)}/.well-known/oauth-protected-resource/mcp\", scope=\"{DefaultScope}\"";
 
     /// <summary>
     /// Any resource on this origin means this MCP server, bound to its canonical URL; a resource
@@ -113,7 +113,7 @@ public static class OAuthServer
         {
             ["resource"] = Resource(ctx, s),
             ["authorization_servers"] = new[] { BaseUrl(ctx, s) },
-            ["scopes_supported"] = new[] { Scope },
+            ["scopes_supported"] = Access.Scopes,
             ["bearer_methods_supported"] = new[] { "header" },
             ["resource_name"] = "Roadmap",
         });
@@ -134,7 +134,7 @@ public static class OAuthServer
                 ["grant_types_supported"] = new[] { "authorization_code", "refresh_token" },
                 ["code_challenge_methods_supported"] = new[] { "S256" },
                 ["token_endpoint_auth_methods_supported"] = new[] { "none", "client_secret_post", "client_secret_basic" },
-                ["scopes_supported"] = new[] { Scope },
+                ["scopes_supported"] = Access.Scopes,
                 ["authorization_response_iss_parameter_supported"] = true,
             });
         }
@@ -145,13 +145,12 @@ public static class OAuthServer
         app.MapGet("/.well-known/{**rest}", () => Results.NotFound()).AllowAnonymous();
 
         app.MapPost("/oauth/register", (HttpContext ctx, RoadmapDbContext db) => RegisterAsync(ctx, db, s)).AllowAnonymous();
-        app.MapGet("/oauth/authorize", (HttpContext ctx, RoadmapDbContext db) =>
-            AuthorizeAsync(ctx, db, s, AuthRequest.From(k => ctx.Request.Query[k].ToString()), null, null)).AllowAnonymous();
-        app.MapPost("/oauth/authorize", async (HttpContext ctx, RoadmapDbContext db) =>
+        app.MapGet("/oauth/authorize", (HttpContext ctx, RoadmapDbContext db, SecurityService sec) =>
+            AuthorizeAsync(ctx, db, s, sec, AuthRequest.From(k => ctx.Request.Query[k].ToString()), null)).AllowAnonymous();
+        app.MapPost("/oauth/authorize", async (HttpContext ctx, RoadmapDbContext db, SecurityService sec) =>
         {
             var f = await ctx.Request.ReadFormAsync();
-            return await AuthorizeAsync(ctx, db, s, AuthRequest.From(k => f[k].ToString()),
-                f["password"].ToString(), f["action"].ToString());
+            return await AuthorizeAsync(ctx, db, s, sec, AuthRequest.From(k => f[k].ToString()), f);
         }).AllowAnonymous();
         app.MapPost("/oauth/token", (HttpContext ctx, RoadmapDbContext db) => TokenAsync(ctx, db, s, issuer)).AllowAnonymous();
     }
@@ -217,7 +216,7 @@ public static class OAuthServer
             ["grant_types"] = new[] { "authorization_code", "refresh_token" },
             ["response_types"] = new[] { "code" },
             ["token_endpoint_auth_method"] = method,
-            ["scope"] = Scope,
+            ["scope"] = DefaultScope,
         };
         if (secret is not null) { res["client_secret"] = secret; res["client_secret_expires_at"] = 0; }
         return Json(res, StatusCodes.Status201Created);
@@ -263,9 +262,12 @@ public static class OAuthServer
         }
     }
 
-    /// <param name="action">null = show the page (GET); "allow" or "deny" = the form was submitted.</param>
-    static async Task<IResult> AuthorizeAsync(HttpContext ctx, RoadmapDbContext db, Settings s,
-        AuthRequest q, string? password, string? action)
+    /// <summary>Binds the consent form to the session that was shown it and the client it was shown for.</summary>
+    sealed record ConsentTicket(Guid Session, string Client);
+
+    /// <param name="form">null = show the page (GET); otherwise the submitted consent form.</param>
+    static async Task<IResult> AuthorizeAsync(HttpContext ctx, RoadmapDbContext db, Settings s, SecurityService sec,
+        AuthRequest q, IFormCollection? form)
     {
         // Until the client and its redirect check out, nothing can be sent back to it: an error
         // here is shown on the page, never redirected (RFC 6749 §4.1.2.1).
@@ -275,8 +277,6 @@ public static class OAuthServer
         var redirect = q.RedirectUri ?? (client.RedirectUris.Count == 1 ? client.RedirectUris[0] : null);
         if (redirect is null || !RedirectMatches(client, redirect))
             return Page(ErrorBody("The address this sign-in would return to doesn't match the one the app registered."), 400);
-        if (s.Password is null)
-            return Page(ErrorBody("Sign-in is off: AUTH_PASSWORD isn't set on the server."), 503);
 
         if (q.ResponseType != "code")
             return RedirectBack(ctx, redirect, q.State, BaseUrl(ctx, s), ("error", "unsupported_response_type"));
@@ -287,42 +287,47 @@ public static class OAuthServer
         if (resource is null)
             return RedirectBack(ctx, redirect, q.State, BaseUrl(ctx, s), ("error", "invalid_target"));
 
-        if (action is null) return Page(SignInBody(client, redirect, q, null));
-        if (action != "allow")
-            return RedirectBack(ctx, redirect, q.State, BaseUrl(ctx, s), ("error", "access_denied"));
-
-        if (LockedFor() is TimeSpan wait)
-            return Page(SignInBody(client, redirect, q,
-                $"Too many wrong passwords. Try again in {Math.Max(1, (int)Math.Ceiling(wait.TotalMinutes))} min."), 429);
-        if (!FixedTimeEquals(password, s.Password))
+        // Consent is given by whoever is signed in to Roadmap in this browser. Nobody → the app's
+        // own sign-in (Google or password, then the second factor), which returns here.
+        var caller = Caller.Of(ctx);
+        if (caller?.IsSession != true || caller.SessionId is not Guid sessionId)
         {
-            Failures.Enqueue(DateTime.UtcNow);
-            await Task.Delay(500);
-            return Page(SignInBody(client, redirect, q, "Wrong password"), 401);
+            if (form is not null)
+                return Page(ErrorBody("Your Roadmap sign-in ended before you answered. Go back to the app and connect again."), 401);
+            var back = "/oauth/authorize" + ctx.Request.QueryString;
+            if (AuthEndpoints.SafeReturn(back) is null)
+                return Page(ErrorBody("Sign in to Roadmap in this browser first, then connect the app again."), 401);
+            return Results.Redirect("/?return=" + Uri.EscapeDataString(back));
         }
+
+        if (form is null)
+        {
+            var asked = Access.LevelOf(q.Scope);
+            var preselect = asked == AccessLevel.Read ? AccessLevel.Read : AccessLevel.Write;
+            var csrf = sec.Signer.Sign("consent", new ConsentTicket(sessionId, client.Id), TimeSpan.FromMinutes(15));
+            return Page(ConsentBody(client, redirect, q, csrf, preselect));
+        }
+
+        // The form must be the one this session was shown for this client: another site cannot
+        // make the browser answer "Allow" on the owner's behalf.
+        var ticket = sec.Signer.Verify<ConsentTicket>("consent", form["csrf"].ToString());
+        if (ticket is null || ticket.Session != sessionId || ticket.Client != client.Id)
+            return Page(ErrorBody("That page expired. Go back to the app and connect again."), 400);
+        if (form["action"].ToString() != "allow")
+            return RedirectBack(ctx, redirect, q.State, BaseUrl(ctx, s), ("error", "access_denied"));
+        var level = Access.Parse(form["access"].ToString());
+        if (level == AccessLevel.None)
+            return Page(ErrorBody("Choose what the app may do, then allow it."), 400);
 
         var code = RandomToken(32);
         db.OAuthAuthorizationCodes.Add(new OAuthAuthorizationCode
         {
             CodeHash = Hash(code), ClientId = client.Id, RedirectUri = redirect, CodeChallenge = q.CodeChallenge,
-            Resource = resource, Scope = Scope, ExpiresAt = DateTime.UtcNow.Add(CodeLifetime),
+            Resource = resource, Scope = Access.ScopeString(level), ExpiresAt = DateTime.UtcNow.Add(CodeLifetime),
         });
+        sec.Audit(ctx, "app_authorized", Caller.Session, true, $"{client.Name ?? client.Id} ({Access.Name(level)})");
         await db.SaveChangesAsync();
         return RedirectBack(ctx, redirect, q.State, BaseUrl(ctx, s), ("code", code));
-    }
-
-    // Wrong passwords across all clients: ten in fifteen minutes closes the page for the rest of
-    // the window. Global rather than per address, since X-Forwarded-For is the caller's to forge.
-    static readonly ConcurrentQueue<DateTime> Failures = new();
-    const int MaxFailures = 10;
-    static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
-
-    static TimeSpan? LockedFor()
-    {
-        var now = DateTime.UtcNow;
-        while (Failures.TryPeek(out var t) && now - t > FailureWindow) Failures.TryDequeue(out _);
-        if (Failures.Count < MaxFailures || !Failures.TryPeek(out var oldest)) return null;
-        return oldest + FailureWindow - now;
     }
 
     static IResult RedirectBack(HttpContext ctx, string redirect, string? state, string issuer,
@@ -480,20 +485,26 @@ public static class OAuthServer
         }
     }
 
-    static string SignInBody(OAuthClient client, string redirect, AuthRequest q, string? error)
+    static string ConsentBody(OAuthClient client, string redirect, AuthRequest q, string csrf, AccessLevel preselect)
     {
         var host = new Uri(redirect).Authority;
         var name = client.Name ?? "An app";
-        var hidden = string.Concat(q.Fields().Select(f =>
-            $"<input type=\"hidden\" name=\"{f.Name}\" value=\"{H(f.Value)}\">"));
+        var hidden = string.Concat(q.Fields().Append(("csrf", csrf)).Select(f =>
+            $"<input type=\"hidden\" name=\"{f.Item1}\" value=\"{H(f.Item2)}\">"));
+        string Option(AccessLevel level, string title, string what) =>
+            $"<label class=\"opt\"><input type=\"radio\" name=\"access\" value=\"{Access.Name(level)}\"{(level == preselect ? " checked" : "")}>" +
+            $"<span><strong>{title}</strong><br>{what}</span></label>";
         return $"""
-            <p><strong>{H(name)}</strong> wants access to your Roadmap. It will be able to read and change everything in it, the same as you can when signed in.</p>
+            <p><strong>{H(name)}</strong> wants access to your Roadmap.</p>
             <p class="dest">After you allow it you go back to <strong>{H(host)}</strong>.</p>
             <form method="post" action="/oauth/authorize">
               {hidden}
-              <label for="pw" class="sr">Roadmap password</label>
-              <input id="pw" type="password" name="password" placeholder="Roadmap password" autocomplete="current-password" autofocus{(error is null ? "" : " aria-invalid=\"true\" aria-describedby=\"err\"")}>
-              {(error is null ? "" : $"<div class=\"err\" id=\"err\" role=\"alert\">{H(error)}</div>")}
+              <fieldset>
+                <legend>What may it do?</legend>
+                {Option(AccessLevel.Read, "Read only", "Look at everything, change nothing.")}
+                {Option(AccessLevel.Write, "Read and write", "Also add and edit. Cannot delete.")}
+                {Option(AccessLevel.Admin, "Full access", "Also delete, and issue API keys.")}
+              </fieldset>
               <div class="row">
                 <button class="primary" type="submit" name="action" value="allow">Allow</button>
                 <button type="submit" name="action" value="deny" formnovalidate>Cancel</button>
@@ -505,15 +516,15 @@ public static class OAuthServer
     static string ErrorBody(string message) => $"<p role=\"alert\">{H(message)}</p>";
 
     // The app's own login card, in its tokens (styles.css): light by default, the dark theme when
-    // the system asks for it. The Allow button comes first in the markup so Enter in the password
-    // field allows; row-reverse puts it on the right.
+    // the system asks for it. The Allow button comes first in the markup so Enter allows;
+    // row-reverse puts it on the right.
     static string Shell(string body) => $$"""
         <!doctype html>
         <html lang="en">
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Sign in · Roadmap</title>
+        <title>Allow access · Roadmap</title>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&display=swap">
         <style>
           :root { --bg: #ffffff; --card: #f8f9fa; --field: #ffffff; --border: #dadce0; --text: #202124;
@@ -530,11 +541,14 @@ public static class OAuthServer
           p { margin: 0 0 12px; color: var(--muted); }
           p strong { color: var(--text); font-weight: 600; }
           .dest { margin-bottom: 20px; }
-          input[type=password] { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; margin-bottom: 12px;
-                 background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
-          input[type=password]:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
-          input[aria-invalid=true] { border-color: var(--danger); }
-          .err { color: var(--danger); font-size: 13px; margin: -4px 0 12px; }
+          fieldset { border: 0; padding: 0; margin: 0 0 20px; }
+          legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+          .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-bottom: 6px; cursor: pointer;
+                 background: var(--field); border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: 13px; }
+          .opt strong { color: var(--text); font-size: 15px; font-weight: 600; }
+          .opt input { margin: 4px 0 0; accent-color: var(--accent); }
+          .opt:has(input:checked) { border-color: var(--accent); }
+          .opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
           .row { display: flex; flex-direction: row-reverse; gap: 8px; }
           button { flex: 1; font: inherit; font-weight: 600; padding: 12px; border-radius: 8px; cursor: pointer;
                    border: 1px solid var(--border); background: transparent; color: var(--text); }

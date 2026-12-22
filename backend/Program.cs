@@ -1,8 +1,7 @@
-using System.Security.Cryptography;
-using System.Text;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 using Roadmap.Api.Auth;
 using Roadmap.Api.Data;
 using Roadmap.Api.Endpoints;
@@ -21,15 +20,25 @@ builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 // raise it so full-resolution photos fit. Per-endpoint checks still enforce per-file limits.
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 64L * 1024 * 1024);
 
-// Auth config from env vars
-var authPassword = Environment.GetEnvironmentVariable("AUTH_PASSWORD") ?? "changeme";
-var jwtSecret = Environment.GetEnvironmentVariable("JWT_SECRET") ?? "roadmap-dev-secret-key-min-32-chars!!";
-// /mcp takes either of two keys. MCP_SECRET, a static key for headless callers (scheduled scripts):
-// "Authorization: Bearer <secret>" or "X-Api-Key: <secret>". Or an OAuth access token, which is how
-// claude.ai and ChatGPT connectors sign in (OAuthServer). With neither, /mcp answers 401 — unless
-// MCP_OPEN=true, which leaves it open to anyone with the URL and is meant for local development only.
-var mcpSecret = Environment.GetEnvironmentVariable("MCP_SECRET");
-var mcpOpen = string.Equals(Environment.GetEnvironmentVariable("MCP_OPEN"), "true", StringComparison.OrdinalIgnoreCase);
+// Sign-in configuration, from variables only. Outside local development nothing falls back to a
+// built-in value: a deploy that lost JWT_SECRET must stop, not run on a key that is in this
+// (public) repository.
+static string? Env(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
+var dev = builder.Environment.IsDevelopment();
+var onRailway = Env("RAILWAY_PROJECT_ID") is not null || Env("RAILWAY_SERVICE_ID") is not null || Env("RAILWAY_ENVIRONMENT_ID") is not null;
+var jwtSecret = Env("JWT_SECRET");
+if (jwtSecret is null || jwtSecret.Length < 32)
+{
+    if (!dev)
+        throw new InvalidOperationException(
+            "JWT_SECRET must be set to a random value of at least 32 characters. " +
+            "(Only ASPNETCORE_ENVIRONMENT=Development runs without one.)");
+    jwtSecret = "roadmap-dev-secret-key-min-32-chars!!";
+}
+// MCP_OPEN=true leaves /mcp open to anyone with the URL. It is for a local machine and CI; on
+// Railway it is ignored, whatever the variable says.
+var authConfig = AuthConfig.FromEnvironment(allowOpenMcp: !onRailway);
+if (dev && authConfig.BootstrapPassword is null) authConfig = authConfig with { BootstrapPassword = "changeme" };
 var oauth = OAuthServer.Settings.FromEnvironment();
 
 // Support DATABASE_URL env var (Railway Postgres format)
@@ -72,46 +81,59 @@ builder.Services.AddSingleton<Roadmap.Api.Investing.PriceSheetClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.MarketData>();
 builder.Services.AddHostedService<Roadmap.Api.Investing.MarketDataService>();
 
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)
-    .WithToolsFromAssembly(typeof(RoadmapMcpTools).Assembly);
+    .WithToolsFromAssembly(typeof(RoadmapMcpTools).Assembly)
+    .WithRoadmapAccess(); // per-tool access levels and the audit row for each call (Auth/McpAccess.cs)
 
-// JWT Authentication. TokenIssuer holds the one signing key; the password login and the
-// issue_api_token MCP tool both mint through it, so their tokens are interchangeable on /api.
+// Sign-in and access (Auth/). One scheme answers "who is this" for /api and the OAuth pages:
+// a browser session cookie, an API key, or — while legacy access is on — an old bearer JWT.
 var issuer = new TokenIssuer(jwtSecret);
 builder.Services.AddSingleton(issuer);
-var key = issuer.Key;
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = false,
-            ValidateAudience = false,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = key,
-            ClockSkew = TimeSpan.FromMinutes(1)
-        };
-        // Read token from cookie if no Authorization header
-        options.Events = new JwtBearerEvents
-        {
-            OnMessageReceived = context =>
-            {
-                if (string.IsNullOrEmpty(context.Token))
-                {
-                    context.Token = context.Request.Cookies["roadmap_token"];
-                }
-                return Task.CompletedTask;
-            }
-        };
-    });
-builder.Services.AddAuthorization();
-
-builder.Services.AddCors(options =>
+builder.Services.AddSingleton(new Signer(jwtSecret));
+builder.Services.AddSingleton<Throttle>();
+builder.Services.AddSingleton(authConfig);
+builder.Services.AddSingleton(oauth);
+builder.Services.AddSingleton<GoogleSignIn>();
+builder.Services.AddScoped<SecurityService>();
+builder.Services.AddAuthentication(RoadmapAuthHandler.Scheme)
+    .AddScheme<AuthenticationSchemeOptions, RoadmapAuthHandler>(RoadmapAuthHandler.Scheme, null);
+builder.Services.AddAuthorization(o =>
 {
-    options.AddDefaultPolicy(policy =>
-        policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+    // Closed unless opened: a route that says nothing about sign-in needs one. Until 2026-12-22
+    // the default was open, and eleven groups that never asked (tasks, nodes, sprints, habits,
+    // work logs…) answered anyone who knew a roadmap id — one of which is a constant in Seeding/.
+    // The few public routes (sign-in, OAuth, the SPA shell, /mcp with its own door) say AllowAnonymous.
+    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    // The Security tab's endpoints: a signed-in browser only, so no key or token can mint another.
+    o.AddPolicy(AuthEndpoints.SessionPolicy, p => p.RequireClaim("caller", Caller.Session));
+});
+
+// No cross-origin access to the API. The app is served from this origin, and scripts send a key,
+// not a browser. The one exception is a one-posting CV link, which is fetched from inside an
+// employer's application page and carries its own short-lived ticket.
+builder.Services.AddCors(options =>
+    options.AddPolicy(AuthEndpoints.PublicCorsPolicy, policy => policy.AllowAnyOrigin().WithMethods("GET")));
+
+// A flood guard on the doors that answer strangers, per caller address. It is not what stops
+// password guessing — the address is the caller's to forge — that is Throttle, which is global.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+    {
+        var path = ctx.Request.Path;
+        var who = SecurityService.Ip(ctx) ?? "unknown";
+        if (path.StartsWithSegments("/oauth/register"))
+            return RateLimitPartition.GetFixedWindowLimiter("register:" + who,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromHours(1) });
+        if (path.StartsWithSegments("/oauth") || path.StartsWithSegments("/api/auth") || path.StartsWithSegments("/auth")
+            || path.StartsWithSegments("/api/public"))
+            return RateLimitPartition.GetFixedWindowLimiter("door:" + who,
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) });
+        return RateLimitPartition.GetNoLimiter("none");
+    });
 });
 
 var app = builder.Build();
@@ -123,8 +145,26 @@ using (var scope = app.Services.CreateScope())
     await db.Database.MigrateAsync();
     await SeedData.SeedDemoRoadmap(db);
     await SeedData.SeedMeals(db);
+    await Recovery.ApplyAsync(db, authConfig, app.Logger);
 }
 
+// Headers every response carries. The Content-Security-Policy is deliberately short: articles and
+// newsletters are shown in sandboxed frames that inherit it, and their own scripts and styles have
+// to keep working there — the sandbox, not this policy, is what contains them.
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h.XContentTypeOptions = "nosniff";
+    h.XFrameOptions = "DENY";
+    h["Referrer-Policy"] = "same-origin";
+    h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+    h.ContentSecurityPolicy = "object-src 'none'; frame-ancestors 'none'";
+    if (OAuthServer.BaseUrl(ctx, oauth).StartsWith("https://", StringComparison.Ordinal))
+        h.StrictTransportSecurity = "max-age=31536000; includeSubDomains";
+    await next();
+});
+
+app.UseRateLimiter();
 app.UseCors();
 
 // Serve frontend static files. index.html must never be cached: it names the hashed bundle, and
@@ -148,22 +188,46 @@ app.UseStaticFiles(staticFiles);
 app.UseAuthentication();
 app.UseAuthorization();
 
-// === Auth endpoints (no auth required) ===
-app.MapPost("/api/auth/login", (LoginRequest req) =>
+// What the caller may do on /api, after who they are is known.
+// - A browser session can do everything, so a request that changes something must come from the
+//   app's own pages: the cookie is SameSite=Lax, and this is the second lock (the Origin header,
+//   which a browser sets and a page cannot forge).
+// - An API key or legacy token is held to its access level and, for a limited key, its paths.
+app.Use(async (ctx, next) =>
 {
-    if (!FixedTimeEquals(req.Password, authPassword))
-        return Results.Unauthorized();
+    var caller = Caller.Of(ctx);
+    var req = ctx.Request;
+    if (caller is not null && req.Path.StartsWithSegments("/api"))
+    {
+        string? refusal = null;
+        if (!caller.IsSession) refusal = caller.RefusalForRequest(req.Method, req.Path);
+        else if (Access.MethodLevel(req.Method) != AccessLevel.Read && !SameOrigin(ctx))
+            refusal = "Cross-site request refused.";
+        if (refusal is not null)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = refusal });
+            return;
+        }
+    }
+    await next();
+});
 
-    var (token, expiresAt) = issuer.Issue();
-    return Results.Ok(new { token, expiresAt });
-}).AllowAnonymous();
-
-app.MapGet("/api/auth/check", (HttpContext ctx) =>
+bool SameOrigin(HttpContext ctx)
 {
-    return ctx.User.Identity?.IsAuthenticated == true
-        ? Results.Ok(new { authenticated = true })
-        : Results.Unauthorized();
-}).RequireAuthorization();
+    var origin = ctx.Request.Headers.Origin.ToString();
+    if (origin.Length > 0)
+    {
+        if (string.Equals(origin, OAuthServer.BaseUrl(ctx, oauth), StringComparison.OrdinalIgnoreCase)) return true;
+        // The Vite dev server proxies /api from its own port.
+        return dev && Uri.TryCreate(origin, UriKind.Absolute, out var o) && o.IsLoopback;
+    }
+    var site = ctx.Request.Headers["Sec-Fetch-Site"].ToString();
+    return site.Length == 0 || site is "same-origin" or "none";
+}
+
+// Sign-in, the Security tab's endpoints, Google, one-posting CV links.
+app.MapAuthEndpoints(oauth);
 
 // All roadmap endpoints require auth
 app.MapRoadmapEndpoints();
@@ -176,38 +240,34 @@ app.MapStorageEndpoints();
 app.MapReadingEndpoints();
 app.MapPortfolioEndpoints();
 
-// OAuth for the MCP door: discovery, client registration, the sign-in page and the token endpoint.
+// OAuth for the MCP door: discovery, client registration, the consent page and the token endpoint.
 app.MapOAuthEndpoints(oauth, issuer);
 
-// MCP endpoint — MCP_SECRET or an OAuth access token issued for this resource. Neither is ever read
-// from the URL: query strings end up in logs and proxies, and the MCP spec forbids tokens there.
+// MCP endpoint. Three keys open it: an OAuth access token issued for this resource (a connector
+// that signed in), an API key, or — while legacy access is on — MCP_SECRET. None is ever read from
+// the URL (query strings end up in logs and proxies, and the MCP spec forbids tokens there) and a
+// browser session cookie does not count here. Who came in is left for the tool filters.
 app.MapMcp("/mcp").AddEndpointFilter(async (ctx, next) =>
 {
-    if (mcpOpen) return await next(ctx);
+    if (authConfig.McpOpen) return await next(ctx);
     var http = ctx.HttpContext;
-    var h = http.Request.Headers;
-    var bearer = h.Authorization.ToString();
-    var presented = bearer.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? bearer[7..].Trim() : h["X-Api-Key"].ToString();
-    if (!string.IsNullOrEmpty(mcpSecret) && FixedTimeEquals(presented, mcpSecret))
+    var caller = await http.RequestServices.GetRequiredService<SecurityService>().AuthenticateAsync(http, mcp: true);
+    if (caller is not null)
+    {
+        http.Items[Caller.ItemKey] = caller;
         return await next(ctx);
-    if (presented.Length > 0 && issuer.IsValidMcpAccess(presented, OAuthServer.Resource(http, oauth)))
-        return await next(ctx);
+    }
     // The challenge names the protected-resource metadata, which is how a connector finds the sign-in.
-    http.Response.Headers.WWWAuthenticate = OAuthServer.Challenge(http, oauth, presented.Length > 0);
+    var presented = http.Request.Headers.Authorization.Count > 0 || http.Request.Headers.ContainsKey("X-Api-Key");
+    http.Response.Headers.WWWAuthenticate = OAuthServer.Challenge(http, oauth, presented);
     return Results.Unauthorized();
-});
+}).AllowAnonymous(); // the filter above is this route's door
+
+// An /api path nothing answers is a 404 (401 to a stranger) — not the app shell below, which a
+// script would read as "200 OK" for a route that does not exist.
+app.Map("/api/{**rest}", () => Results.NotFound());
 
 // SPA fallback — any non-API, non-file request serves index.html
-app.MapFallbackToFile("index.html", staticFiles); // same headers on the SPA fallback
+app.MapFallbackToFile("index.html", staticFiles).AllowAnonymous(); // same headers on the SPA fallback
 
 app.Run();
-
-static bool FixedTimeEquals(string? a, string? b)
-{
-    if (a is null || b is null) return false;
-    var x = Encoding.UTF8.GetBytes(a);
-    var y = Encoding.UTF8.GetBytes(b);
-    return x.Length == y.Length && CryptographicOperations.FixedTimeEquals(x, y);
-}
-
-record LoginRequest(string Password);

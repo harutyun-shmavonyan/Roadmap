@@ -6,8 +6,9 @@ using Microsoft.IdentityModel.Tokens;
 namespace Roadmap.Api.Auth;
 
 /// <summary>
-/// Mints the app's bearer tokens. One signing key, shared by the password login and the
-/// <c>issue_api_token</c> MCP tool, so a token from either is the same thing to every /api route.
+/// Mints and checks the app's JWTs, on one signing key (<c>JWT_SECRET</c>): the access tokens the
+/// OAuth server issues for /mcp, and the legacy 30-day REST token the password login returned
+/// before sessions and API keys (still issued and accepted while legacy access is on).
 /// </summary>
 public sealed class TokenIssuer(string jwtSecret)
 {
@@ -54,12 +55,15 @@ public sealed class TokenIssuer(string jwtSecret)
         return handler.WriteToken(handler.CreateToken(descriptor));
     }
 
-    /// <summary>True when the token is one of ours, unexpired and issued for this MCP resource.</summary>
-    public bool IsValidMcpAccess(string token, string resource)
+    /// <summary>
+    /// The connector and scope of an access token, or null unless it is one of ours, unexpired and
+    /// issued for this MCP resource.
+    /// </summary>
+    public (string ClientId, string Scope)? ReadMcpAccess(string token, string resource)
     {
         try
         {
-            new JwtSecurityTokenHandler().ValidateToken(token, new TokenValidationParameters
+            var principal = new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(token, new TokenValidationParameters
             {
                 ValidateIssuer = false,
                 ValidateAudience = true,
@@ -69,7 +73,30 @@ public sealed class TokenIssuer(string jwtSecret)
                 IssuerSigningKey = Key,
                 ClockSkew = TimeSpan.FromMinutes(1)
             }, out _);
-            return true;
+            var client = principal.FindFirst("client_id")?.Value;
+            return string.IsNullOrEmpty(client) ? null : (client, principal.FindFirst("scope")?.Value ?? "");
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// True for a legacy REST token: ours, unexpired, and with no audience. A token issued for
+    /// the MCP resource carries one and is not a REST token, as a REST token is not an MCP one.
+    /// </summary>
+    public bool IsValidRestToken(string token)
+    {
+        try
+        {
+            new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(token, new TokenValidationParameters
+            {
+                ValidateIssuer = false,
+                ValidateAudience = false,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = Key,
+                ClockSkew = TimeSpan.FromMinutes(1)
+            }, out var validated);
+            return validated is JwtSecurityToken jwt && !jwt.Audiences.Any();
         }
         catch (Exception) { return false; }
     }
