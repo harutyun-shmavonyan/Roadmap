@@ -77,9 +77,11 @@ public sealed class Signer(string secret)
 }
 
 /// <summary>
-/// Password hashing (Argon2id, OWASP's first choice: 19 MiB, 2 passes, 1 lane) and the strength
-/// estimate behind the bar. The parameters are stored with each hash, so they can be raised later
-/// without invalidating the password already set.
+/// Password hashing (Argon2id) and the strength estimate behind the bar. The parameters are one of
+/// the settings OWASP's password-storage guidance lists as equivalent — 9 MiB with 4 passes, 1 lane
+/// — chosen over the 19 MiB one because the production heap is capped at 128 MB (see the
+/// Dockerfile). They are stored with each hash, so they can be raised later without invalidating
+/// the password already set.
 /// </summary>
 public static class Passwords
 {
@@ -87,9 +89,9 @@ public static class Passwords
     public const int MaxLength = 256;
     /// <summary>zxcvbn's 0–4; 3 is "safely unguessable" (about 10^8 guesses or more).</summary>
     public const int MinScore = 3;
-    const int MemoryKb = 19456, Iterations = 2, Lanes = 1;
+    const int MemoryKb = 9216, Iterations = 4, Lanes = 1;
 
-    // One at a time: each hash holds 19 MiB, and the runtime's heap is capped (see the Dockerfile).
+    // One at a time: each hash holds 9 MiB of a capped heap.
     static readonly SemaphoreSlim Gate = new(1, 1);
 
     public static async Task<string> HashAsync(string password)

@@ -27,11 +27,12 @@ static string? Env(string name) => Environment.GetEnvironmentVariable(name) is {
 var dev = builder.Environment.IsDevelopment();
 var onRailway = Env("RAILWAY_PROJECT_ID") is not null || Env("RAILWAY_SERVICE_ID") is not null || Env("RAILWAY_ENVIRONMENT_ID") is not null;
 var jwtSecret = Env("JWT_SECRET");
-if (jwtSecret is null || jwtSecret.Length < 32)
+// 32 bytes is what HS256 itself demands of its key, so any secret that signs tokens today passes.
+if (jwtSecret is null || System.Text.Encoding.UTF8.GetByteCount(jwtSecret) < 32)
 {
     if (!dev)
         throw new InvalidOperationException(
-            "JWT_SECRET must be set to a random value of at least 32 characters. " +
+            "JWT_SECRET must be set to a random value of at least 32 bytes. " +
             "(Only ASPNETCORE_ENVIRONMENT=Development runs without one.)");
     jwtSecret = "roadmap-dev-secret-key-min-32-chars!!";
 }

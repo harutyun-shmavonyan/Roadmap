@@ -185,7 +185,7 @@ at most) → a URL under `/api/public/cv/…` that returns that one PDF with no 
 job-apply's upload script, which runs inside an employer's page: the page gets a link to one file,
 not a bearer token for the app.
 
-**Also**: `JWT_SECRET` (32+ characters) is required outside `ASPNETCORE_ENVIRONMENT=Development` — the
+**Also**: `JWT_SECRET` (32+ bytes) is required outside `ASPNETCORE_ENVIRONMENT=Development` — the
 app refuses to start rather than run on a key that is in this repository; it signs the access tokens
 and the short-lived tickets (`Signer`: Google state, the between-factors ticket, the consent form,
 CV links). Response headers: HSTS, `nosniff`, `X-Frame-Options: DENY`, a short CSP (`object-src`,

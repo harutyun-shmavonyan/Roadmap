@@ -27,6 +27,9 @@ ENV = {
     "GOOGLE_CLIENT_ID": "test-client", "GOOGLE_CLIENT_SECRET": "test-client-secret",
     "GOOGLE_ALLOWED_EMAIL": OWNER, "GOOGLE_ISSUER": IDP,
     "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
+    # The production image's heap limits (Dockerfile): password hashing and the strength estimate
+    # have to fit inside them.
+    "DOTNET_GCHeapHardLimit": "0x8000000", "DOTNET_GCConserveMemory": "9",
 }
 
 failures = []
