@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import { marked } from 'marked';
+import { safeHtml } from './safeHtml';
 import type {
   CourseSummaryDto, CourseDetailDto, CourseStageDto, LessonDetailDto, CourseEventDto,
   CourseResumeDto, CourseResourceDto, ExerciseDto, LessonStatus, CourseStatus,
@@ -216,7 +217,7 @@ function rulesNotHeadings(src: string): string {
 function Md({ src }: { src: string }) {
   // A theory section runs to 70k characters; parse it once, not on every keystroke in the note box.
   // Tables get a wrapper that scrolls sideways, so a wide one cannot push the page past the screen.
-  const html = useMemo(() => (marked.parse(rulesNotHeadings(src)) as string)
+  const html = useMemo(() => safeHtml(marked.parse(rulesNotHeadings(src)) as string)
     .replace(/<table>/g, '<div class="crs-table"><table>').replace(/<\/table>/g, '</table></div>'), [src]);
   return <div className="crs-md" dangerouslySetInnerHTML={{ __html: html }} />;
 }

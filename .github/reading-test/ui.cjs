@@ -13,8 +13,10 @@ const assert=require('node:assert/strict');
  const editions=await api('/editions');const e=editions[0];
  await api('/editions',{issueDate:e.issueDate,title:'A broader view of the world',coveredFrom:e.coveredFrom,coveredUntil:e.coveredUntil,evaluationIds:items.map(i=>i.id),editorNote:'Local UI verification edition — three categories, original and generated provenance, score evidence and feedback.',expectedRevision:e.revision,recap:[{category:'health',kind:'discovery',headline:'Recap: a health discovery',summary:'One sentence about it.',sources:[{title:'Src',url:'https://example.org/h'}],importance:3},{category:'world',kind:'event',headline:'Recap: a world event',summary:'Another sentence.'}]});
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
- const page=await browser.newPage({viewport:{width:1280,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
- await page.addInitScript(token=>localStorage.setItem('roadmap_token',token),login.token);
+ // The app signs in with a session cookie (HttpOnly), so the browser context logs in for itself.
+ const context=await browser.newContext({viewport:{width:1280,height:1000}});
+ assert((await context.request.post(base+'/api/auth/login',{data:{password:'reading-test'}})).ok());
+ const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.goto(base+'/#/reading');await page.getByText('A broader view of the world').first().waitFor();
  await page.screenshot({path:'/tmp/morning-read-desktop.png',fullPage:true});
  // Newsletter layout: a section per category, highest score first in the overall ranking, badges.

@@ -1,0 +1,40 @@
+name: security test
+
+# End-to-end test of the doors (.github/security-test/run.py): sign-in with a password, Google
+# (a stand-in provider) and the second factor; sessions and CSRF; API keys; the OAuth consent
+# page; /mcp access levels and the audit log; one-posting CV links; recovery. The script starts
+# the app itself, several times, against an empty database.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["backend/**", ".github/security-test/**", ".github/workflows/security-test.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/security-test/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: roadmap_security_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet build backend -v q
+      - run: pip install cryptography
+      - name: Test the doors
+        run: python3 .github/security-test/run.py backend/bin/Debug/net8.0/Roadmap.Api.dll
+      - name: App log
+        if: failure()
+        run: test ! -f security-app.log || cat security-app.log

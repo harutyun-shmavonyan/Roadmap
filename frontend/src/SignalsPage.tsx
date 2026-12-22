@@ -4,6 +4,7 @@ import type { SignalRunDto, SignalRunSummaryDto, SignalDto, SignalEvidence, Sign
 import { SIGNAL_STATUSES } from './types';
 import { api } from './api';
 import { ThematicCard, ThemesGlossary } from './ThematicCard';
+import { safeHtml } from './safeHtml';
 
 // "2026-09-30" -> "30.09.2026"
 function fmtDate(iso: string): string {
@@ -17,7 +18,7 @@ function weekday(iso: string): string {
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const pct = (x: unknown, d = 1): string => isNum(x) ? `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x * 100).toFixed(d)}%` : '–';
 const num = (x: unknown, d = 1): string => isNum(x) ? x.toFixed(d) : '–';
-const md = (src: string): string => marked.parse(src) as string;
+const md = (src: string): string => safeHtml(marked.parse(src) as string);
 
 const SCREEN_NAME: Record<string, string> = { A: 'Sector panic', B: 'Index panic', C: 'Cyclical upturn', T: 'Thematic' };
 const SCREEN_COLOR: Record<string, string> = { A: 'var(--danger)', B: 'var(--warning)', C: 'var(--success)', T: 'var(--accent)' };

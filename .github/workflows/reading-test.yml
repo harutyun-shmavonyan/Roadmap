@@ -40,6 +40,7 @@ jobs:
         env:
           ConnectionStrings__Default: Host=localhost;Port=5432;Database=roadmap_reading_test;Username=postgres;Password=postgres
           AUTH_PASSWORD: reading-test
+          JWT_SECRET: reading-test-secret-reading-test-secret
           MCP_OPEN: 'true'
           PORT: '5056'
         run: |

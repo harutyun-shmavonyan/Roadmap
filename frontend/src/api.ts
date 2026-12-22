@@ -20,29 +20,16 @@ import type { RoadmapSummary, RoadmapTree, NodeDto, CreateNodeRequest, Actionabl
 
 const B = '/api/roadmaps';
 
-function getToken(): string | null {
-  return localStorage.getItem('roadmap_token');
-}
-
-export function setToken(token: string) {
-  localStorage.setItem('roadmap_token', token);
-}
-
-export function clearToken() {
-  localStorage.removeItem('roadmap_token');
-}
-
-export function isLoggedIn(): boolean {
-  return !!getToken();
-}
+// Signed in = the browser holds the session cookie (HttpOnly: this code never sees it, and
+// neither can a script that gets into a page). Every request is same-origin, so fetch sends it
+// by itself; nothing is kept in localStorage. Until 2026-12 a 30-day bearer token lived there —
+// forget any that is still around.
+try { localStorage.removeItem('roadmap_token'); } catch { /* storage off: nothing to forget */ }
 
 async function req<T>(url: string, o?: RequestInit): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  const r = await fetch(url, { headers, ...o });
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...o });
   if (r.status === 401) {
-    clearToken();
+    // The session ended (signed out elsewhere, expired, or revoked): back to the sign-in screen.
     window.location.reload();
     throw new Error('Unauthorized');
   }
@@ -50,28 +37,67 @@ async function req<T>(url: string, o?: RequestInit): Promise<T> {
   if (r.status === 204) return undefined as T; return r.json();
 }
 
-export async function login(password: string): Promise<boolean> {
+/** A call whose refusal is something to show the person (a wrong code, a weak password), not a crash. */
+async function ask<T>(url: string, body?: unknown, method = 'POST'): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+  let r: Response;
   try {
-    const r = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
-    });
-    if (!r.ok) return false;
-    const data = await r.json();
-    setToken(data.token);
-    return true;
-  } catch { return false; }
+    r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch { return { ok: false, status: 0, error: 'Could not reach Roadmap. Check your connection.' }; }
+  const text = await r.text();
+  let data: unknown = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  if (r.ok) return { ok: true, data: data as T };
+  const error = (data as { error?: string } | null)?.error
+    ?? (r.status === 429 ? 'Too many tries. Wait a minute and try again.' : `Something went wrong (${r.status}).`);
+  return { ok: false, status: r.status, error };
 }
 
-export async function checkAuth(): Promise<boolean> {
-  const token = getToken();
-  if (!token) return false;
-  try {
-    const r = await fetch('/api/auth/check', { headers: { 'Authorization': `Bearer ${token}` } });
-    return r.ok;
-  } catch { return false; }
+export interface AuthState { authenticated: boolean; twoFactorPending: boolean; methods: { password: boolean; google: boolean } }
+
+export const auth = {
+  state: async (): Promise<AuthState> => {
+    try {
+      const r = await fetch('/api/auth/state');
+      if (r.ok) return await r.json();
+    } catch { /* offline: fall through to "signed out" */ }
+    return { authenticated: false, twoFactorPending: false, methods: { password: true, google: false } };
+  },
+  login: (password: string) => ask<{ twoFactorRequired: boolean }>('/api/auth/login', { password }),
+  secondFactor: (code: string) => ask<{ ok: boolean }>('/api/auth/2fa', { code }),
+  logout: async () => { try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* signed out locally either way */ } },
+};
+
+export interface PasswordStrength { score: number; label: string; crackTime: string; warning: string | null; suggestions: string[]; acceptable: boolean; problem: string | null }
+export interface SecuritySession { id: string; current: boolean; method: string; twoFactor: boolean; userAgent: string | null; ip: string | null; createdAt: string; lastSeenAt: string }
+export interface SecurityApp { id: string; name: string; access: string; hosts: string[]; connectedAt: string; lastUsedAt: string | null }
+export interface SecurityKey { id: string; name: string; prefix: string; access: string; tools: string[]; paths: string[]; issuedByApp: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null }
+export interface SecurityOverview {
+  password: { set: boolean; setAt: string | null; fromEnvironment: boolean };
+  google: { configured: boolean; linked: boolean; email: string | null };
+  twoFactor: { enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number };
+  legacy: { on: boolean; tokenLastUsedAt: string | null; mcpSecretConfigured: boolean; mcpSecretLastUsedAt: string | null };
+  sessions: SecuritySession[]; apps: SecurityApp[]; keys: SecurityKey[];
 }
+export interface AuditEvent { id: number; at: string; kind: string; actor: string; detail: string | null; ok: boolean; ip: string | null }
+
+const S = '/api/security';
+export const security = {
+  overview: () => req<SecurityOverview>(S),
+  strength: (password: string) => ask<PasswordStrength>(`${S}/password/strength`, { password }),
+  setPassword: (body: { current?: string; code?: string; password: string }) => ask<{ ok: boolean }>(`${S}/password`, body),
+  startTwoFactor: () => ask<{ secret: string; uri: string }>(`${S}/2fa/start`),
+  confirmTwoFactor: (code: string) => ask<{ recoveryCodes: string[] }>(`${S}/2fa/confirm`, { code }),
+  disableTwoFactor: (code: string) => ask<{ ok: boolean }>(`${S}/2fa/disable`, { code }),
+  newRecoveryCodes: (code: string) => ask<{ recoveryCodes: string[] }>(`${S}/2fa/recovery-codes`, { code }),
+  revokeSession: (id: string) => ask<void>(`${S}/sessions/${id}`, undefined, 'DELETE'),
+  revokeOtherSessions: () => ask<{ revoked: number }>(`${S}/sessions/revoke-others`),
+  revokeApp: (id: string) => ask<void>(`${S}/apps/${encodeURIComponent(id)}`, undefined, 'DELETE'),
+  createKey: (body: { name: string; access: string; expiresDays?: number; tools?: string[]; paths?: string[] }) =>
+    ask<{ key: string; details: SecurityKey }>(`${S}/keys`, body),
+  revokeKey: (id: string) => ask<void>(`${S}/keys/${id}`, undefined, 'DELETE'),
+  setLegacy: (on: boolean) => ask<{ on: boolean }>(`${S}/legacy`, { on }),
+  audit: (limit = 200) => req<AuditEvent[]>(`${S}/audit?limit=${limit}`),
+};
 
 export const api = {
   listRoadmaps: () => req<RoadmapSummary[]>(B),
@@ -257,22 +283,19 @@ export const api = {
     req<ArticleDto>(`/api/articles/${id}/unread`, { method: 'POST' }),
 
   // Self-contained HTML document (images inlined as data URIs) for an HTML-format article.
-  // Fetched with the bearer token so it stays behind auth; used both for the reader iframe
+  // Fetched with the session so it stays behind sign-in; used both for the reader iframe
   // (srcdoc) and the "open in new tab" blob.
   getArticleHtml: async (id: string): Promise<string> => {
-    const token = getToken();
-    const r = await fetch(`/api/articles/${id}/html`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const r = await fetch(`/api/articles/${id}/html`);
     if (!r.ok) throw new Error(`Article HTML fetch failed: ${r.status}`);
     return r.text();
   },
   // Upload one or more image files to an article (multipart). Returns the stored image list.
   uploadArticleImages: async (id: string, files: File[]): Promise<ArticleImageDto[]> => {
-    const token = getToken();
     const fd = new FormData();
     for (const f of files) fd.append('file', f, f.name);
     const r = await fetch(`/api/articles/${id}/images`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: fd,
     });
     if (!r.ok) throw new Error(`Image upload failed: ${r.status} ${await r.text()}`);
@@ -287,11 +310,10 @@ export const api = {
   // Fire-and-forget: failures are ignored (losing a bookmark is not worth an error toast) and
   // `keepalive` lets the last save survive the tab being closed mid-article.
   saveArticleProgress: (id: string, progress: number, anchor: string | null): void => {
-    const token = getToken();
     void fetch(`/api/articles/${id}/progress`, {
       method: 'PUT',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ progress, anchor }),
     }).catch(() => {});
   },
@@ -316,10 +338,9 @@ export const api = {
   deleteNewsletterRating: (url: string) =>
     req<void>(`/api/newsletters/ratings?url=${encodeURIComponent(url)}`, { method: 'DELETE' }),
 
-  // The edition as a document, fetched with the bearer token so it can be framed or opened in a tab.
+  // The edition as a document, fetched with the session so it can be framed or opened in a tab.
   getNewsletterHtml: async (id: string): Promise<string> => {
-    const token = getToken();
-    const r = await fetch(`/api/newsletters/${id}/html`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const r = await fetch(`/api/newsletters/${id}/html`);
     if (!r.ok) throw new Error(`Newsletter fetch failed: ${r.status}`);
     return r.text();
   },
@@ -379,11 +400,10 @@ export const api = {
   deleteNutritionTargets: (date: string) => req<void>(`/api/food-log/targets/${date}`, { method: 'DELETE' }),
 
   // The meal photo (optional, one per meal). The tab only ever reads it — photos are set and
-  // removed over MCP. The bytes sit behind the same bearer token as everything else, so an
-  // <img src> cannot reach them directly: fetch them and render from an object URL.
+  // removed over MCP. The bytes sit behind the same sign-in as everything else; they are
+  // fetched and rendered from an object URL, which also lets a failed load be handled.
   fetchMealImageUrl: async (id: string): Promise<string> => {
-    const token = getToken();
-    const r = await fetch(`/api/meals/${id}/image`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const r = await fetch(`/api/meals/${id}/image`);
     if (!r.ok) throw new Error(`Photo fetch failed: ${r.status}`);
     return URL.createObjectURL(await r.blob());
   },
@@ -402,13 +422,10 @@ export const api = {
     method: 'PATCH', body: JSON.stringify(patch),
   }),
 
-  // Tailored CV is binary (bytea), so fetch with the bearer token and trigger a
-  // blob download rather than a plain <a href> (which wouldn't carry auth).
+  // Tailored CV is binary (bytea), so fetch it and trigger a blob download, which
+  // lets the file be named after the company.
   downloadPostingCv: async (id: string, filename: string) => {
-    const token = getToken();
-    const r = await fetch(`/api/job-runs/postings/${id}/cv`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const r = await fetch(`/api/job-runs/postings/${id}/cv`);
     if (!r.ok) throw new Error(`CV download failed: ${r.status}`);
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
@@ -464,23 +481,20 @@ export const api = {
     req<ExperienceDto>(`/api/experiences/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   deleteExperience: (id: string) => req<void>(`/api/experiences/${id}`, { method: 'DELETE' }),
 
-  // Pictures sit behind the bearer token, so they are fetched as blobs and shown from object URLs,
+  // Pictures sit behind the sign-in; they are fetched as blobs and shown from object URLs,
   // and uploaded as multipart — several at once, the way a phone's photo picker hands them over.
   uploadExperienceImages: async (id: string, files: File[]): Promise<ExperienceDto> => {
-    const token = getToken();
     const fd = new FormData();
     for (const f of files) fd.append('file', f, f.name);
     const r = await fetch(`/api/experiences/${id}/images`, {
       method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: fd,
     });
     if (!r.ok) throw new Error(`Upload failed: ${r.status} ${await r.text()}`);
     return r.json();
   },
   fetchExperienceImageUrl: async (imageId: string): Promise<string> => {
-    const token = getToken();
-    const r = await fetch(`/api/experiences/images/${imageId}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const r = await fetch(`/api/experiences/images/${imageId}`);
     if (!r.ok) throw new Error(`Picture fetch failed: ${r.status}`);
     return URL.createObjectURL(await r.blob());
   },

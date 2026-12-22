@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { safeHtml, sandboxedTab } from './safeHtml';
 import { marked } from 'marked';
 import type { ArticleSummaryDto, ArticleDto, ArticleImageDto, ArticleFormat } from './types';
 import { api } from './api';
@@ -135,20 +136,18 @@ function frameTop(pane: HTMLElement, frame: HTMLIFrameElement): number {
 }
 
 // Saving and restoring for the standalone document opened in a new tab, as a self-contained
-// script. That document is a blob: URL created by this page, so it inherits the app's origin and
-// can read the stored token and call the API itself.
-function positionScript(id: string, bm: Bookmark): string {
+// script. That document runs in a sandboxed frame (see sandboxedTab), in an origin of its own, so
+// it cannot call the API: it posts its position to the tab's shell, and the shell — our code,
+// which does hold the session — saves it.
+function positionScript(bm: Bookmark): string {
   const cfg = JSON.stringify({
-    id, start: worthRestoring(bm.pos) ? bm.pos : 0, anchor: bm.anchor || '',
-    origin: window.location.origin, save: POS_SAVE_MS, step: POS_RETRY_MS, tries: POS_RETRIES, stable: POS_STABLE_TICKS,
+    start: worthRestoring(bm.pos) ? bm.pos : 0, anchor: bm.anchor || '',
+    save: POS_SAVE_MS, step: POS_RETRY_MS, tries: POS_RETRIES, stable: POS_STABLE_TICKS,
   });
   return `<script>(function(){var C=${cfg},live=true,t;${ANCHOR_JS}` +
     `function frac(){var m=document.documentElement.scrollHeight-innerHeight;` +
     `return m<=0?0:Math.min(1,Math.max(0,pageYOffset/m));}` +
-    `function save(){try{var k=localStorage.getItem('roadmap_token');if(!k)return;` +
-    `fetch(C.origin+'/api/articles/'+C.id+'/progress',{method:'PUT',keepalive:true,` +
-    `headers:{'Content-Type':'application/json',Authorization:'Bearer '+k},` +
-    `body:JSON.stringify({progress:frac(),anchor:AA(pageYOffset)})}).catch(function(){});}catch(e){}}` +
+    `function save(){try{parent.postMessage({__rmProgress:{progress:frac(),anchor:AA(pageYOffset)}},'*');}catch(e){}}` +
     `addEventListener('scroll',function(){clearTimeout(t);t=setTimeout(save,C.save)},{passive:true});` +
     `addEventListener('pagehide',save);` +
     `document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')save()});` +
@@ -161,16 +160,20 @@ function positionScript(id: string, bm: Bookmark): string {
     `})();<\/script>`;
 }
 
-// Open the self-contained article HTML in a new tab via a blob URL. Stays private (the HTML was
-// fetched with the bearer token) — no server route is publicly reachable. Carries the same
-// reader style the iframe injects, so the tab reads identically (justified paragraphs), plus the
-// position script so the tab resumes — and records — the same reading position as the app.
-function openHtmlInNewTab(html: string, id: string, bm: Bookmark) {
-  const inject = READER_TWEAKS + positionScript(id, bm);
+// Open the self-contained article HTML in a new tab. Carries the same reader style the iframe
+// injects, so the tab reads identically (justified paragraphs), plus the position script so the
+// tab resumes — and records — the same reading position as the app. The article is whatever an
+// agent wrote, so it gets the tab's sandboxed frame, not the app's origin; the shell's handler
+// below is the only thing that talks to the API, and all it accepts from the article is a
+// position for this one article id.
+function openHtmlInNewTab(html: string, id: string, title: string, bm: Bookmark) {
+  const inject = READER_TWEAKS + positionScript(bm);
   const styled = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, inject + '</body>') : html + inject;
-  const url = URL.createObjectURL(new Blob([styled], { type: 'text/html' }));
-  window.open(url, '_blank', 'noopener');
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  const url = JSON.stringify(`${window.location.origin}/api/articles/${id}/progress`);
+  sandboxedTab(styled, title,
+    `var d=e.data&&e.data.__rmProgress;if(!d)return;var p=+d.progress;if(!(p>=0&&p<=1))return;` +
+    `fetch(${url},{method:'PUT',keepalive:true,headers:{'Content-Type':'application/json'},` +
+    `body:JSON.stringify({progress:p,anchor:typeof d.anchor==='string'?d.anchor.slice(0,64):null})}).catch(function(){});`);
 }
 
 /**
@@ -613,7 +616,7 @@ export function ArticlesPage() {
           {detail.chatUrl && <button className="btn btn-sm" onClick={() => openChat(detail.chatUrl!)}
             title="Open the chat this article came from">💬 Chat about this ↗</button>}
           <button className="btn btn-sm" disabled={!shownHtml}
-            onClick={() => shownHtml && openHtmlInNewTab(shownHtml, detail.id, bookmarkOf(detail))}
+            onClick={() => shownHtml && openHtmlInNewTab(shownHtml, detail.id, detail.title, bookmarkOf(detail))}
             title="Open this article's full HTML in a new browser tab">Open in new tab ↗</button>
           <button className="btn btn-sm" onClick={() => startEdit(detail)}>Edit</button>
           <button className="btn btn-sm btn-danger" onClick={() => del(detail)}>Delete</button>
@@ -664,7 +667,7 @@ export function ArticlesPage() {
             <div className="article-meta">{metaLine(detail)}</div>
           </div>
 
-          <div className="article-body" dangerouslySetInnerHTML={{ __html: marked.parse(detail.content || '_No content._') as string }} />
+          <div className="article-body" dangerouslySetInnerHTML={{ __html: safeHtml(marked.parse(detail.content || '_No content._') as string) }} />
 
           {footer(detail)}
         </article>

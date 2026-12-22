@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { safeHtml } from './safeHtml';
 import { marked } from 'marked';
 import type { SignalDto, SignalEvidence } from './types';
 import { api } from './api';
@@ -9,7 +10,7 @@ import { api } from './api';
 type Kind = 'entry' | 'post_event_watch' | 'exit' | 'trim' | 're_underwrite';
 type Verdict = 'early' | 'building' | 'late';
 
-const md = (s: string) => marked.parse(s) as string;
+const md = (s: string) => safeHtml(marked.parse(s) as string);
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const tint = (c: string, p = 14) => `color-mix(in srgb, ${c} ${p}%, transparent)`;
 

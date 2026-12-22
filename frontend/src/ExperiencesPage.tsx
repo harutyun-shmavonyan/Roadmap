@@ -4,6 +4,7 @@ import type { ExperienceDto, ExperienceImageDto, ExperienceStatus, SaveExperienc
 import { api } from './api';
 import { EXPERIENCE_CATEGORIES } from './types';
 import { CalendarIcon } from './NavIcons';
+import { safeHtml } from './safeHtml';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -345,7 +346,7 @@ function Detail({ x, onClose, onEdit, onChanged, onDeleted, onTag, scheduleActio
         <Gallery x={x} onChanged={onChanged} />
 
         {x.descriptionMd
-          ? <div className="crs-md xp-md" dangerouslySetInnerHTML={{ __html: marked.parse(x.descriptionMd) as string }} />
+          ? <div className="crs-md xp-md" dangerouslySetInnerHTML={{ __html: safeHtml(marked.parse(x.descriptionMd) as string) }} />
           : <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: 0 }}>No description yet.</p>}
 
         <div className="modal-actions" style={{ justifyContent: 'space-between' }}>

@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { RoadmapSummary } from './types';
-import { api, isLoggedIn, login, checkAuth, clearToken } from './api';
+import { api, auth, type AuthState } from './api';
+import { SignIn, returnTarget } from './SignIn';
+import { SecurityPage } from './SecurityPage';
 import { RoadmapPage } from './RoadmapPage';
 import { SchedulePage } from './SchedulePage';
 import { WeekPlanPage } from './WeekPlanPage';
@@ -27,11 +29,11 @@ import { PortfolioPage } from './PortfolioPage';
    #/r/{roadmapId}/{page} for scoped, #/{page} for global, #/roadmaps for the picker. */
 
 type ScopedPage = 'schedule' | 'weekplan' | 'roadmap' | 'tasks' | 'performance' | 'habits';
-type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'portfolio' | 'experiences';
+type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'portfolio' | 'experiences' | 'security';
 type PageId = ScopedPage | GlobalPage;
 
 const SCOPED_PAGES: ScopedPage[] = ['schedule', 'weekplan', 'roadmap', 'tasks', 'performance', 'habits'];
-const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'portfolio', 'experiences'];
+const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'portfolio', 'experiences', 'security'];
 
 const isScoped = (id: PageId): id is ScopedPage => (SCOPED_PAGES as string[]).includes(id);
 
@@ -144,56 +146,24 @@ function useTheme() {
 
 export function App() {
   const { theme, toggle: toggleTheme } = useTheme();
-  const [authed, setAuthed] = useState<boolean | null>(null); // null = checking
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState(false);
-  const [loginBusy, setLoginBusy] = useState(false);
+  const [state, setState] = useState<AuthState | null>(null); // null = checking
 
-  // Check auth on mount
-  useEffect(() => {
-    if (!isLoggedIn()) { setAuthed(false); return; }
-    checkAuth().then(ok => setAuthed(ok));
+  // The server knows whether this browser is signed in (the session cookie is HttpOnly, so this
+  // code cannot look). A connector's consent page sends a signed-out browser here with ?return=…;
+  // once signed in, that is where it goes back to — and nowhere else (see returnTarget).
+  const check = useCallback(async () => {
+    const s = await auth.state();
+    const ret = returnTarget();
+    if (s.authenticated && ret) { window.location.replace(ret); return; }
+    if (s.authenticated && window.location.search) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    setState(s);
   }, []);
+  useEffect(() => { void check(); }, [check]);
 
-  const handleLogin = async () => {
-    setLoginBusy(true); setLoginError(false);
-    const ok = await login(password);
-    setLoginBusy(false);
-    if (ok) { setAuthed(true); setPassword(''); }
-    else setLoginError(true);
-  };
+  if (state === null) return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', color: 'var(--text-muted)' }}>Loading...</div>;
+  if (!state.authenticated) return <SignIn state={state} onSignedIn={() => void check()} theme={theme} toggleTheme={toggleTheme} />;
 
-  // Show login screen
-  if (authed === null) return <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', color: 'var(--text-muted)' }}>Loading...</div>;
-  if (!authed) return <LoginScreen password={password} setPassword={setPassword} error={loginError} busy={loginBusy} onLogin={handleLogin} theme={theme} toggleTheme={toggleTheme} />;
-
-  return <AuthedApp theme={theme} toggleTheme={toggleTheme} onLogout={() => { clearToken(); setAuthed(false); }} />;
-}
-
-function LoginScreen({ password, setPassword, error, busy, onLogin, theme, toggleTheme }: {
-  password: string; setPassword: (s: string) => void; error: boolean; busy: boolean; onLogin: () => void; theme: string; toggleTheme: () => void;
-}) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', background: 'var(--bg-primary)' }}>
-      <div style={{ width: 320, padding: 32, background: 'var(--bg-secondary)', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>Roadmap</h1>
-          <button className="btn btn-ghost btn-sm" onClick={toggleTheme}>{theme === 'dark' ? '☀️' : '🌙'}</button>
-        </div>
-        <input type="password" value={password} onChange={e => { setPassword(e.target.value); if (error) {} }}
-          placeholder="Enter password"
-          autoFocus
-          onKeyDown={e => { if (e.key === 'Enter') onLogin(); }}
-          style={{ width: '100%', fontSize: 16, padding: '12px 14px', background: 'var(--bg-primary)', border: `1px solid ${error ? 'var(--danger)' : 'var(--border)'}`,
-            borderRadius: 'var(--radius-sm)', color: 'var(--text-primary)', outline: 'none', marginBottom: 12 }} />
-        {error && <div style={{ color: 'var(--danger)', fontSize: 13, marginBottom: 8 }}>Wrong password</div>}
-        <button className="btn btn-accent" style={{ width: '100%', padding: '12px', fontSize: 15 }}
-          onClick={onLogin} disabled={busy || !password}>
-          {busy ? 'Logging in...' : 'Login'}
-        </button>
-      </div>
-    </div>
-  );
+  return <AuthedApp theme={theme} toggleTheme={toggleTheme} onLogout={async () => { await auth.logout(); void check(); }} />;
 }
 
 function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleTheme: () => void; onLogout: () => void }) {
@@ -300,7 +270,8 @@ function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleThem
       <div className="rail-foot">
         <button className="rail-foot-btn" onClick={toggleTheme}
           title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}>{theme === 'light' ? NAV_ICON.moon : NAV_ICON.sun}</button>
-        <button className="rail-foot-btn" onClick={onLogout} title="Logout">{NAV_ICON.logout}</button>
+        <button className={`rail-foot-btn ${activePage === 'security' ? 'active' : ''}`} onClick={() => go('#/security')} title="Security">{NAV_ICON.security}</button>
+        <button className="rail-foot-btn" onClick={onLogout} title="Sign out">{NAV_ICON.logout}</button>
         {showCollapseToggle && (
           <button className="rail-foot-btn rail-collapse" onClick={() => setRailCollapsed(c => !c)}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>{collapsed ? '»' : '«'}</button>
@@ -351,6 +322,7 @@ function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleThem
         case 'nutrition': return <NutritionPage />;
         case 'courses': return <CoursesPage sub={route.sub} go={go} />;
         case 'experiences': return <ExperiencesPage />;
+        case 'security': return <SecurityPage />;
       }
     }
     if (route.kind === 'scoped') {

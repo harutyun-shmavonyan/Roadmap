@@ -3,6 +3,7 @@ import { marked } from 'marked';
 import type { NoteDto } from './types';
 import { api } from './api';
 import { usePhone, usePhoneDetail } from './usePhone';
+import { safeHtml } from './safeHtml';
 
 type Book = 'red' | 'green';
 
@@ -98,7 +99,7 @@ export function NotesPage() {
                   <h2 style={{ margin: 0, fontSize: 20, color: 'var(--text-primary)' }}>Day {current.dayNumber}</h2>
                   <span style={{ fontSize: 14, color: 'var(--text-muted)' }}>{fmtDate(current.entryDate)}</span>
                 </div>
-                <div className="md-body" dangerouslySetInnerHTML={{ __html: marked.parse(current.content) as string }} />
+                <div className="md-body" dangerouslySetInnerHTML={{ __html: safeHtml(marked.parse(current.content) as string) }} />
               </>
             )}
           </div>}

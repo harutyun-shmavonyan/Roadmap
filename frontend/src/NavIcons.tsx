@@ -191,6 +191,13 @@ export const NAV_ICON: Record<string, ReactNode> = {
       </g>
     </S>
   ),
+  // Shield — who can get in. An action beside sign-out, so it takes the action ink, not a place colour.
+  security: (
+    <S>
+      <path d="M12 2.8 19.5 5.6v5.6c0 4.6-3 8.4-7.5 10-4.5-1.6-7.5-5.4-7.5-10V5.6L12 2.8z" stroke="var(--ic-action)" strokeWidth="2.1" fill="none" strokeLinejoin="round" />
+      <path d="m8.8 11.9 2.3 2.3 4.2-4.4" stroke="var(--ic-action)" strokeWidth="2.1" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </S>
+  ),
   logout: (
     <S>
       <path d="M13.5 3.5h-6A2.5 2.5 0 0 0 5 6v12a2.5 2.5 0 0 0 2.5 2.5h6" stroke="var(--ic-action)" strokeWidth="2.2" fill="none" strokeLinecap="round" />

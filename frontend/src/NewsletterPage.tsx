@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type RefObject } from 'react';
+import { sandboxedTab } from './safeHtml';
 import type { NewsletterSummaryDto, NewsletterRatingDto, NewsletterBand } from './types';
 import { api } from './api';
 
@@ -102,12 +103,10 @@ function withShim(html: string): string {
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, shim + '</body>') : html + shim;
 }
 
-// Open the edition full-screen in a new browser tab via a blob URL. It was fetched with the
-// bearer token and stays private — no route of the app is publicly reachable.
-function openInNewTab(html: string) {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-  window.open(url, '_blank', 'noopener');
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+// Open the edition full-screen in a new browser tab. It is a document an agent built from the
+// web, so it runs in the tab's sandboxed frame (sandboxedTab), not with the app's origin.
+function openInNewTab(html: string, title: string) {
+  sandboxedTab(html, title);
 }
 
 type FrameMessage = { __nlHeight?: unknown; __nlScrollTo?: unknown; __nlRate?: unknown };
@@ -301,7 +300,7 @@ export function NewsletterPage() {
                 {rated.length} rated for calibration</span></>}
           </div>
         </div>
-        <button className="btn btn-sm" disabled={!shownHtml} onClick={() => shownHtml && openInNewTab(shownHtml)}
+        <button className="btn btn-sm" disabled={!shownHtml} onClick={() => shownHtml && openInNewTab(shownHtml, issue.title)}
           title="Open this edition full-screen in a new browser tab">Open in new tab ↗</button>
         <button className={`btn btn-sm ${issue.isRead ? '' : 'btn-accent'}`} disabled={busy} onClick={toggleRead}
           title={issue.isRead ? 'Send the next edition back over this ground' : 'Ticking this is where the next edition starts from'}>

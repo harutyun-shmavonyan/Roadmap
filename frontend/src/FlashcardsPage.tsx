@@ -5,6 +5,7 @@ import { api } from './api';
 import { FlashcardsReview } from './FlashcardsReview';
 import { FlashcardsDashboard } from './FlashcardsDashboard';
 import { usePhone, usePhoneDetail } from './usePhone';
+import { safeHtml } from './safeHtml';
 
 // Notes v2. A card is one note in one book; its date is a property and a filter, and its prompts are
 // what get scheduled. Cards and prompts are mostly written by the skills in chat; here they are read,
@@ -518,7 +519,7 @@ export function FlashcardsPage() {
                 </div>
                 {editingContent
                   ? <TextArea value={draft} onChange={setDraft} placeholder="The day's bullets" rows={8} />
-                  : <div className="md-body" dangerouslySetInnerHTML={{ __html: marked.parse(card.content) as string }} />}
+                  : <div className="md-body" dangerouslySetInnerHTML={{ __html: safeHtml(marked.parse(card.content) as string) }} />}
 
                 <div style={{ marginTop: 28, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
