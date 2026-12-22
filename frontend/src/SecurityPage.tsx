@@ -530,7 +530,7 @@ export function SecurityPage() {
           {o.legacy.mcpSecretConfigured && <> MCP_SECRET last used: {ago(o.legacy.mcpSecretLastUsedAt)}.</>}
           {o.legacy.on && (legacyUsed
             ? ' Something still uses them — give it an API key, then turn these off.'
-            : ' Nothing has used them since this page existed; they can be turned off.')}
+            : ' Neither has been used since this page was added. Let your scheduled jobs run once before turning them off: if these still say “never”, nothing needs them.')}
         </p>
         <div className="sec-row-actions">
           <button className={`btn btn-sm ${o.legacy.on ? 'btn-accent' : ''}`} onClick={async () => { await security.setLegacy(!o.legacy.on); void load(); }}>
