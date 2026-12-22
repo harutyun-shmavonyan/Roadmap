@@ -126,6 +126,8 @@ public sealed class PortfolioMcpTools(RoadmapDbContext db, MarketData market)
     [McpServerTool(Name = "add_portfolio_transaction"), Description(
         "Record a transaction in a portfolio. buy / sell take symbol, quantity and price (per share, in the " +
         "instrument's currency, as on the broker's confirmation — not adjusted for later splits) and optional fees. " +
+        "When the result carries priceSheet, the ticker has no row in the user's price sheet yet: add one there " +
+        "(or tell the user to) or it stays unpriced. " +
         "A sell closes the oldest open shares first (FIFO) unless lot_id names the buy it closes (see get_portfolio " +
         "with include_lots). dividend takes symbol and amount; deposit, withdrawal and fee take amount. A US ticker " +
         "new to the app is looked up and added automatically (history follows in the background); anything else " +
@@ -149,7 +151,12 @@ public sealed class PortfolioMcpTools(RoadmapDbContext db, MarketData market)
         if (error is not null) return Err(error);
         var o = await PortfolioLogic.OverviewAsync(db, p);
         var position = dto!.Symbol is null ? null : o.Positions.FirstOrDefault(x => x.Instrument.Symbol == dto.Symbol);
-        return J(new { status = "recorded", portfolio = p.Name, transaction = dto, position = position is null ? null : position with { Lots = [] }, cash = o.Summary.Cash });
+        return J(new
+        {
+            status = "recorded", portfolio = p.Name, transaction = dto, position = position is null ? null : position with { Lots = [] }, cash = o.Summary.Cash,
+            // Only someone with access to the sheet can add the row — an assistant with a Google Sheets connector included.
+            priceSheet = market.SheetNoteFor(dto.Symbol),
+        });
     }
 
     [McpServerTool(Name = "update_portfolio_transaction"), Description(
@@ -371,7 +378,9 @@ public sealed class PortfolioMcpTools(RoadmapDbContext db, MarketData market)
 
     [McpServerTool(Name = "get_market_data_status"), Description(
         "Where the Portfolio tab's prices stand: which providers are configured, the latest close expected and the " +
-        "latest stored, instruments still waiting for history or splits, instruments priced by hand, and the last error.")]
+        "latest stored, instruments still waiting for history or splits, instruments priced by hand, and the last error. " +
+        "With a price sheet configured (a Google Sheet of GOOGLEFINANCE formulas the server reads), priceSheetUrl is the " +
+        "sheet and missingFromPriceSheet the tickers that need a row added to it.")]
     public async Task<string> MarketDataStatus() => J(await PortfolioWrites.StatusAsync(db, market));
 
     // ─── Watchlist ───

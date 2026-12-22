@@ -155,8 +155,12 @@ public static class PortfolioWrites
             {
                 polygon = market.Settings.HasPolygon ? "configured (end-of-day closes, history, splits, ticker directory)" : "not configured: set POLYGON_API_KEY",
                 finnhub = market.Settings.HasFinnhub ? "configured (live quotes during the session; each day's last quote is stored as its close)" : "not configured: prices are the last close; set FINNHUB_API_KEY for live quotes",
+                priceSheet = market.Settings.HasSheet ? "configured (current prices from the user's Google Sheet of GOOGLEFINANCE formulas, one request)" : "not configured: set PRICE_SHEET_CSV_URL",
                 ecb = "public reference rates, fetched when a second currency is in use",
             },
+            priceSheetUrl = market.Settings.PriceSheetEditUrl,
+            priceSheetReadAt = s.LastSheetAt,
+            missingFromPriceSheet = market.Settings.HasSheet ? s.MissingFromSheet : null,
             marketOpen = UsMarketClock.IsRegularSession(DateTime.UtcNow),
             latestCloseExpected = PortfolioLogic.D(UsMarketClock.LastCloseDate(DateTime.UtcNow)),
             latestCloseStored = provider.Max(i => i.LastPriceDate) is DateOnly d ? PortfolioLogic.D(d) : null,

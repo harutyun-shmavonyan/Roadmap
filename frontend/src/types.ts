@@ -502,4 +502,7 @@ export interface WatchlistItemDto {
 }
 export interface SaveWatchlistRequest { symbol?: string | null; title?: string | null; reason?: string | null; priority?: number | null; targetPrice?: number | null; }
 export interface InstrumentSearchResult { symbol: string; name: string; type: string; exchange: string | null; currency: string; known: boolean; }
-export interface PortfolioRefreshResult { polygonConfigured: boolean; liveConfigured: boolean; closeDate: string | null; closesUpdated: number; liveUpdated: number; notes: string[]; }
+export interface PortfolioRefreshResult {
+  polygonConfigured: boolean; liveConfigured: boolean; closeDate: string | null; closesUpdated: number; liveUpdated: number; notes: string[];
+  missingFromSheet: string[] | null; priceSheetUrl: string | null;
+}

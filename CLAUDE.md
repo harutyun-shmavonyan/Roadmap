@@ -604,6 +604,19 @@ user asked to avoid Yahoo, and no Yahoo endpoint is used). `MarketData.cs`:
   `get_market_data_status` after the first live refresh. `summary.live` is true only while the US session is open.
   Yahoo was looked at again the same day and left out: its endpoints answered 429 to a client that names itself, and
   getting through means posing as a browser.
+- **The price sheet**, optional, `PRICE_SHEET_CSV_URL` (the user's idea, 2026-12-22: "create a Google Sheet with the
+  GoogleFinance function, keep there the stocks we need, and read it from there"). A Google Sheet of the user's own
+  ("Roadmap prices"): one row per ticker, `GOOGLEFINANCE` formulas for price, previous close, currency, trade time and
+  name, **nothing else in it** — no quantities, no amounts — shared "anyone with the link can view" and fetched as CSV
+  (`…/spreadsheets/d/{id}/export?format=csv&gid=0`) by `PriceSheetClient`. One request prices everything Google covers:
+  US tickers in real time, XETRA fifteen minutes behind, so a non-US holding no longer needs a hand-entered price (a
+  manual instrument the sheet lists becomes provider-priced). Read at most every 45 seconds; each changed price is also
+  written as that day's row in `instrument_prices`, as with Finnhub, and Finnhub is not asked when the sheet is set.
+  Columns are found by header. Trade time is in the exchange's own clock, which is why its date is the trading day.
+  **The server cannot write to the sheet**: a ticker it does not list is `missingFromPriceSheet` in the status, a
+  warning in the tab with a link to the sheet, and a `priceSheet` note on `add_portfolio_transaction` — an assistant
+  with the Google Sheets connector adds the row (ticker in A and B, B in Google's form such as `ETR:RHM`, formulas
+  copied from the row above). `GOOGLEFINANCE` history cannot be read this way (Google blocks it outside the Sheets UI).
 - **Manual**: an instrument no provider covers (anything outside the US) has `PriceSource = manual` and keeps the price
   it was given (`set_instrument_price`, or "Set price" on the position). `import_price_history` loads closes for it, or
   for the years before the free plan's two.

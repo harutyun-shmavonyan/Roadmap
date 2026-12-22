@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { PortfolioDto, PortfolioListItemDto, PortfolioPerformanceDto, PortfolioSummaryDto } from './types';
+import type { PortfolioDto, PortfolioListItemDto, PortfolioPerformanceDto, PortfolioSummaryDto, PortfolioRefreshResult } from './types';
 import { api } from './api';
 import { money, pct, dateLabel, apiError } from './portfolioFormat';
 import { PerfChart, PerfLegend, PerfTable, AllocationBars, sliceRange, RANGES, type RangeKey, type PerfMode } from './PortfolioCharts';
@@ -41,6 +41,13 @@ export function PortfolioPage() {
   const [watchCount, setWatchCount] = useState<number | null>(null);
   const [providerOff, setProviderOff] = useState(false);
   const [liveOn, setLiveOn] = useState(false);
+  const [sheet, setSheet] = useState<{ missing: string[]; url: string | null }>({ missing: [], url: null });
+  // What a refresh says about the price sources, kept so the notices below stay up between refreshes.
+  const noteSources = useCallback((r: PortfolioRefreshResult) => {
+    setProviderOff(!r.polygonConfigured && !r.liveConfigured);
+    setLiveOn(r.liveConfigured);
+    setSheet({ missing: r.missingFromSheet ?? [], url: r.priceSheetUrl });
+  }, []);
 
   useEffect(() => { localStorage.setItem('portfolio.view', view); }, [view]);
   useEffect(() => { if (activeId) localStorage.setItem('portfolio.active', activeId); }, [activeId]);
@@ -66,7 +73,7 @@ export function PortfolioPage() {
       await load();
       try {
         const r = await api.refreshPortfolioPrices();
-        if (live) { setProviderOff(!r.polygonConfigured && !r.liveConfigured); setLiveOn(r.liveConfigured); }
+        if (live) noteSources(r);
         if (live && (r.closesUpdated > 0 || r.liveUpdated > 0)) await load();
       } catch { /* the stored prices are still on screen */ }
     })();
@@ -83,11 +90,12 @@ export function PortfolioPage() {
       if (document.visibilityState !== 'visible') return;
       try {
         const r = await api.refreshPortfolioPrices();
+        noteSources(r);
         if (r.liveUpdated > 0 || r.closesUpdated > 0) await load();
       } catch { /* keep what is on screen */ }
     }, 60_000);
     return () => clearInterval(timer);
-  }, [liveOn, load]);
+  }, [liveOn, load, noteSources]);
 
   const switchTo = (id: string) => { if (id !== activeId) { setData(null); setPerf(null); load(id); } };
 
@@ -95,7 +103,7 @@ export function PortfolioPage() {
     setBusy(true); setRefreshNote(null);
     try {
       const r = await api.refreshPortfolioPrices();
-      setProviderOff(!r.polygonConfigured && !r.liveConfigured); setLiveOn(r.liveConfigured);
+      noteSources(r);
       await load();
       const what = r.liveUpdated > 0 ? `${r.liveUpdated} live quotes` : r.closesUpdated > 0 ? `${r.closesUpdated} closes for ${dateLabel(r.closeDate)}` : 'Already up to date';
       setRefreshNote([what, ...r.notes.filter(n => !n.startsWith('Prices are end-of-day'))].join(' · '));
@@ -131,7 +139,13 @@ export function PortfolioPage() {
           {error && <div className="pf-warning">Could not load: {error}</div>}
           {providerOff && (
             <div className="pf-warning">
-              Automatic prices are off: the server has no price source key (FINNHUB_API_KEY for live prices, POLYGON_API_KEY for daily closes). What you see is the last price stored for each holding.
+              Automatic prices are off: the server has no price source (a price sheet, or a Finnhub or Polygon key). What you see is the last price stored for each holding.
+            </div>
+          )}
+          {sheet.missing.length > 0 && (
+            <div className="pf-warning">
+              Not in the price sheet yet, so without a current price: <b>{sheet.missing.join(', ')}</b>. Add a row for each
+              {sheet.url && <> — <a href={sheet.url} target="_blank" rel="noreferrer">open the sheet</a></>}.
             </div>
           )}
           {refreshNote && !providerOff && <div className="pf-note">{refreshNote}</div>}

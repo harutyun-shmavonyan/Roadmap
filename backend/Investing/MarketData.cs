@@ -20,7 +20,10 @@ namespace Roadmap.Api.Investing;
 /// Five requests a minute. No intraday on that plan.</item>
 /// <item><b>ECB</b> euro reference rates (public): currency conversion, one fix a day.</item>
 /// <item><b>Finnhub</b> (optional, own key): the price right now for US symbols, sixty requests a
-/// minute. Without <c>FINNHUB_API_KEY</c> "current" means the last close.</item>
+/// minute.</item>
+/// <item><b>The price sheet</b> (optional, <c>PRICE_SHEET_CSV_URL</c>): a Google Sheet of the user's own,
+/// one row per ticker with <c>GOOGLEFINANCE</c> formulas, read as CSV in one request. Current
+/// prices for every listing Google covers, no key. See <see cref="PriceSheetClient"/>.</item>
 /// </list>
 ///
 /// Nothing here is on a page's critical path: every close is stored, so the tab renders from
@@ -28,12 +31,27 @@ namespace Roadmap.Api.Investing;
 /// </summary>
 public sealed record MarketDataSettings(
     string? PolygonKey, string PolygonBaseUrl, string? FinnhubKey, string FinnhubBaseUrl,
-    string EcbBaseUrl, string UserAgent, bool Background)
+    string EcbBaseUrl, string UserAgent, bool Background, string? PriceSheetCsvUrl = null)
 {
+    public bool HasSheet => !string.IsNullOrWhiteSpace(PriceSheetCsvUrl);
+    /// <summary>Some source gives the price during the session, not only the last close.</summary>
+    public bool HasLive => HasFinnhub || HasSheet;
+
+    /// <summary>The sheet's own address, for a person to open: the CSV export URL names the same document.</summary>
+    public string? PriceSheetEditUrl
+    {
+        get
+        {
+            if (!HasSheet) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(PriceSheetCsvUrl!, @"/spreadsheets/d/([A-Za-z0-9_-]+)");
+            return m.Success ? $"https://docs.google.com/spreadsheets/d/{m.Groups[1].Value}/edit" : null;
+        }
+    }
+
     public bool HasPolygon => !string.IsNullOrWhiteSpace(PolygonKey);
     public bool HasFinnhub => !string.IsNullOrWhiteSpace(FinnhubKey);
     /// <summary>Some provider can price a US ticker: new instruments are priced automatically rather than by hand.</summary>
-    public bool HasAny => HasPolygon || HasFinnhub;
+    public bool HasAny => HasPolygon || HasFinnhub || HasSheet;
 
     public static MarketDataSettings FromEnvironment()
     {
@@ -49,7 +67,8 @@ public sealed record MarketDataSettings(
             (Env("FINNHUB_BASE_URL") ?? "https://finnhub.io/api/v1").TrimEnd('/'),
             (Env("ECB_BASE_URL") ?? "https://www.ecb.europa.eu/stats/eurofxref").TrimEnd('/'),
             Env("MARKET_DATA_USER_AGENT") ?? "roadmap-portfolio/1.0 (+https://github.com/harutyun-shmavonyan/Roadmap; personal portfolio tracker)",
-            !string.Equals(Env("MARKET_DATA_BACKGROUND"), "false", StringComparison.OrdinalIgnoreCase));
+            !string.Equals(Env("MARKET_DATA_BACKGROUND"), "false", StringComparison.OrdinalIgnoreCase),
+            Env("PRICE_SHEET_CSV_URL"));
     }
 }
 
@@ -298,6 +317,90 @@ public sealed class FinnhubClient(IHttpClientFactory http, MarketDataSettings se
     }
 }
 
+public sealed record SheetQuote(string Symbol, decimal? Price, decimal? PrevClose, string? Currency, DateOnly? Day, string? Name);
+
+/// <summary>
+/// The price sheet: a Google Sheet the user owns, shared "anyone with the link can view", holding
+/// nothing but tickers and <c>GOOGLEFINANCE</c> formulas, fetched as CSV
+/// (<c>…/spreadsheets/d/{id}/export?format=csv&amp;gid=0</c>). One request prices everything in it —
+/// US tickers in real time, other exchanges up to twenty minutes behind, as Google states per row.
+///
+/// Columns are found by header, so they can be reordered: <c>Symbol</c> (what the instrument is
+/// called here), <c>Price</c>, <c>Previous close</c>, <c>Currency</c>, <c>Trade time…</c>
+/// (<c>yyyy-MM-dd HH:mm:ss</c> in the exchange's own time, which is what makes its date the trading
+/// day) and <c>Name</c>. A "Google symbol" column is the sheet's own business (ETR:RHM for RHM).
+/// The server cannot write to the sheet: a ticker it does not list is reported as missing.
+/// </summary>
+public sealed class PriceSheetClient(IHttpClientFactory http, MarketDataSettings settings)
+{
+    public async Task<List<SheetQuote>> FetchAsync(CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, settings.PriceSheetCsvUrl);
+        req.Headers.TryAddWithoutValidation("User-Agent", settings.UserAgent);
+        var client = http.CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(30);
+        using var res = await client.SendAsync(req, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode) throw new MarketDataException($"the price sheet answered {(int)res.StatusCode}");
+        // A sheet that is not shared by link answers 200 with Google's sign-in page.
+        if (body.TrimStart().StartsWith('<')) throw new MarketDataException("the price sheet returned a web page, not CSV: is it shared as 'anyone with the link can view'?");
+        return Parse(body);
+    }
+
+    public static List<SheetQuote> Parse(string csv)
+    {
+        var rows = ReadCsv(csv);
+        var quotes = new List<SheetQuote>();
+        if (rows.Count < 2) return quotes;
+        int Col(params string[] starts) => rows[0].FindIndex(h => starts.Any(s => h.Trim().StartsWith(s, StringComparison.OrdinalIgnoreCase)));
+        int symbol = Col("symbol"), price = Col("price"), prev = Col("previous close", "prev"), currency = Col("currency"), time = Col("trade time"), name = Col("name");
+        if (symbol < 0 || price < 0) throw new MarketDataException("the price sheet needs 'Symbol' and 'Price' columns in its first row.");
+        string Cell(List<string> r, int i) => i >= 0 && i < r.Count ? r[i].Trim() : "";
+        static decimal? Num(string s) => decimal.TryParse(s, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
+        foreach (var r in rows.Skip(1))
+        {
+            var s = Cell(r, symbol).ToUpperInvariant();
+            if (s.Length == 0) continue;
+            var t = Cell(r, time);
+            DateOnly? day = t.Length >= 10 && DateOnly.TryParseExact(t[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+            var cur = Cell(r, currency).ToUpperInvariant();
+            var n = Cell(r, name);
+            quotes.Add(new SheetQuote(s, Num(Cell(r, price)), Num(Cell(r, prev)), cur.Length == 3 ? cur : null, day, n.Length > 0 ? n : null));
+        }
+        return quotes;
+    }
+
+    /// <summary>CSV as Google writes it: comma-separated, a field with a comma or a quote wrapped in quotes, a quote doubled.</summary>
+    static List<List<string>> ReadCsv(string text)
+    {
+        var rows = new List<List<string>>();
+        var row = new List<string>();
+        var field = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quoted)
+            {
+                if (c == '"' && i + 1 < text.Length && text[i + 1] == '"') { field.Append('"'); i++; }
+                else if (c == '"') quoted = false;
+                else field.Append(c);
+            }
+            else if (c == '"') quoted = true;
+            else if (c == ',') { row.Add(field.ToString()); field.Clear(); }
+            else if (c == '\n' || c == '\r')
+            {
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                row.Add(field.ToString()); field.Clear();
+                rows.Add(row); row = new List<string>();
+            }
+            else field.Append(c);
+        }
+        if (field.Length > 0 || row.Count > 0) { row.Add(field.ToString()); rows.Add(row); }
+        return rows;
+    }
+}
+
 /// <summary>What the market-data service last did, for the tab's "prices as of" line and the status tool.</summary>
 public sealed class MarketDataStatus
 {
@@ -305,6 +408,9 @@ public sealed class MarketDataStatus
     public DateOnly? LastCloseStored { get; set; }
     public DateTime? LastLiveAt { get; set; }
     public DateTime? LastFxAt { get; set; }
+    public DateTime? LastSheetAt { get; set; }
+    /// <summary>Provider-priced instruments the price sheet has no priced row for, as of its last read.</summary>
+    public List<string> MissingFromSheet { get; set; } = [];
     public string? LastError { get; set; }
     public DateTime? LastErrorAt { get; set; }
     /// <summary>Dates asked for and found empty (market holidays, or the feed not ready yet) and when.</summary>
@@ -318,13 +424,14 @@ public sealed class MarketDataStatus
     }
 }
 
-public sealed record RefreshResult(bool PolygonConfigured, bool LiveConfigured, string? CloseDate, int ClosesUpdated, int LiveUpdated, List<string> Notes);
+public sealed record RefreshResult(bool PolygonConfigured, bool LiveConfigured, string? CloseDate, int ClosesUpdated, int LiveUpdated, List<string> Notes,
+    List<string>? MissingFromSheet = null, string? PriceSheetUrl = null);
 
 /// <summary>
 /// Every write the market-data providers cause. A singleton: the rate gate and the status live
 /// here; the database context is passed in by whoever is calling (a request or the worker).
 /// </summary>
-public sealed class MarketData(MarketDataSettings settings, PolygonClient polygon, FinnhubClient finnhub, IHttpClientFactory http, ILogger<MarketData> log)
+public sealed class MarketData(MarketDataSettings settings, PolygonClient polygon, FinnhubClient finnhub, PriceSheetClient sheet, IHttpClientFactory http, ILogger<MarketData> log)
 {
     public MarketDataSettings Settings => settings;
     public MarketDataStatus Status { get; } = new();
@@ -335,6 +442,17 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
     /// <summary>Instruments the live source answered nothing for: not a reason to keep asking out of hours.</summary>
     readonly HashSet<Guid> _noLiveQuote = new();
     readonly SemaphoreSlim _kick = new(0, 1);
+
+    HashSet<string>? _sheetSymbols;
+
+    /// <summary>What to tell whoever just used a ticker the price sheet does not list, or null when there is nothing to say.</summary>
+    public string? SheetNoteFor(string? symbol)
+    {
+        if (!settings.HasSheet || _sheetSymbols is null || string.IsNullOrWhiteSpace(symbol) || _sheetSymbols.Contains(symbol)) return null;
+        var where = settings.PriceSheetEditUrl is { } url ? $" at {url}" : "";
+        return $"{symbol} is not in the price sheet yet, so it has no price: add a row for it{where} " +
+               "(the ticker in columns A and B — B takes Google's form, e.g. ETR:RHM for a Frankfurt listing — and the formulas copied from the row above).";
+    }
 
     /// <summary>Wake the worker now (an instrument was just added).</summary>
     public void Kick() { try { _kick.Release(); } catch (SemaphoreFullException) { } }
@@ -407,10 +525,12 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
         await _refreshLock.WaitAsync(ct);
         try
         {
-            var instruments = await db.Instruments.Where(i => i.PriceSource == "polygon").ToListAsync(ct);
-            if (instruments.Count == 0) return new RefreshResult(settings.HasPolygon, settings.HasFinnhub, null, 0, 0, ["No instruments are priced by a provider yet."]);
+            var all = await db.Instruments.ToListAsync(ct);
+            var instruments = all.Where(i => i.PriceSource == "polygon").ToList();
+            if (all.Count == 0 || (instruments.Count == 0 && !settings.HasSheet))
+                return new RefreshResult(settings.HasPolygon, settings.HasLive, null, 0, 0, ["No instruments are priced by a provider yet."]);
 
-            if (!settings.HasPolygon && !settings.HasFinnhub) notes.Add("No price source is configured (POLYGON_API_KEY or FINNHUB_API_KEY): prices are not fetched.");
+            if (!settings.HasAny) notes.Add("No price source is configured (PRICE_SHEET_CSV_URL, FINNHUB_API_KEY or POLYGON_API_KEY): prices are not fetched.");
             if (settings.HasPolygon)
             {
                 var now = DateTime.UtcNow;
@@ -445,16 +565,57 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
                 }
             }
 
+            var nowUtc = DateTime.UtcNow;
+
+            // The price sheet: one request for everything in it, so it is simply read (at most
+            // every 45 seconds). It prices any instrument it lists — one that was priced by hand
+            // until now included — and what it does not list is reported, since only a person or an
+            // agent with access to the sheet can add a row.
+            if (settings.HasSheet && (Status.LastSheetAt is null || nowUtc - Status.LastSheetAt > TimeSpan.FromSeconds(45)))
+            {
+                try
+                {
+                    var rows = await sheet.FetchAsync(ct);
+                    var bySymbol = rows.Where(r => r.Price is not null).GroupBy(r => r.Symbol).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                    var writes = new List<(Guid, DateOnly, decimal)>();
+                    foreach (var i in all)
+                    {
+                        if (!bySymbol.TryGetValue(i.Symbol, out var q)) continue;
+                        var day = q.Day ?? UsMarketClock.Today(nowUtc);
+                        if (i.LastPriceDate is DateOnly have && have > day) continue;
+                        var changed = i.LastPrice != q.Price || i.LastPriceDate != day;
+                        i.LastPrice = q.Price;
+                        i.PrevClose = q.PrevClose ?? i.PrevClose;
+                        i.LastPriceDate = day;
+                        if (changed || i.LastPriceSource != "sheet") i.LastPriceAt = nowUtc;
+                        i.LastPriceSource = "sheet";
+                        i.PriceSource = "polygon";   // priced automatically from here on
+                        if ((i.Name.Length == 0 || i.Name == i.Symbol) && q.Name is not null) i.Name = q.Name.Length > 200 ? q.Name[..200] : q.Name;
+                        if (changed) { writes.Add((i.Id, day, q.Price!.Value)); live++; }
+                    }
+                    await db.SaveChangesAsync(ct);
+                    // The day's row in the price history: it moves with the session and is the close once it ends.
+                    await UpsertClosesAsync(db, writes, ct);
+                    Status.LastSheetAt = Status.LastLiveAt = DateTime.UtcNow;
+                    Status.MissingFromSheet = all.Where(i => i.PriceSource == "polygon" && !bySymbol.ContainsKey(i.Symbol)).Select(i => i.Symbol).OrderBy(s => s).ToList();
+                    _sheetSymbols = bySymbol.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
+                catch (Exception e) when (e is MarketDataException or HttpRequestException or TaskCanceledException)
+                {
+                    Status.Fail("price sheet", e);
+                    notes.Add(e.Message);
+                }
+            }
+
             // Live quotes: during the session at most once a minute; out of hours once after the
             // close (that quote IS the close) and then not again until the next session — unless
             // something was just added and has no price at all.
-            var nowUtc = DateTime.UtcNow;
             var lastClose = Due(UsMarketClock.LastCloseDate(nowUtc, 0)).AddMinutes(10);
             var wanted = UsMarketClock.IsRegularSession(nowUtc)
                 ? Status.LastLiveAt is null || nowUtc - Status.LastLiveAt > TimeSpan.FromSeconds(60)
                 : Status.LastLiveAt is null || Status.LastLiveAt < lastClose
                   || instruments.Any(i => i.LastPrice is null && !_noLiveQuote.Contains(i.Id));
-            if (settings.HasFinnhub && wanted)
+            if (settings.HasFinnhub && !settings.HasSheet && wanted)
             {
                 var failures = 0;
                 var quoted = new System.Collections.Concurrent.ConcurrentBag<(Guid Id, DateOnly Day, decimal Price)>();
@@ -488,11 +649,12 @@ public sealed class MarketData(MarketDataSettings settings, PolygonClient polygo
                 Status.LastLiveAt = DateTime.UtcNow;
                 if (failures > 0) notes.Add($"{failures} live quote(s) failed.");
             }
-            else if (!settings.HasFinnhub)
-                notes.Add("Prices are end-of-day closes. Set FINNHUB_API_KEY for the price during the session.");
+            else if (!settings.HasLive)
+                notes.Add("Prices are end-of-day closes: no live source (PRICE_SHEET_CSV_URL or FINNHUB_API_KEY) is set.");
 
             Status.LastRefreshAt = DateTime.UtcNow;
-            return new RefreshResult(settings.HasPolygon, settings.HasFinnhub, closeDate, closes, live, notes);
+            return new RefreshResult(settings.HasPolygon, settings.HasLive, closeDate, closes, live, notes,
+                settings.HasSheet ? Status.MissingFromSheet : null, settings.PriceSheetEditUrl);
         }
         finally { _refreshLock.Release(); }
 
@@ -746,7 +908,7 @@ public sealed class MarketDataService(IServiceScopeFactory scopes, MarketData ma
                     // Quotes first: one request prices everything, so a fresh deploy shows numbers
                     // before the per-symbol backfill has got anywhere.
                     var session = UsMarketClock.IsRegularSession(now);
-                    var every = s.HasFinnhub && session ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(15);
+                    var every = s.HasLive && session ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(15);
                     // …or straight away when something has just been added and has no price at all
                     // (RefreshQuotesAsync itself asks a provider only for what is worth asking).
                     var unpriced = await db.Instruments.AnyAsync(i => i.PriceSource == "polygon" && i.LastPriceDate == null, stop);

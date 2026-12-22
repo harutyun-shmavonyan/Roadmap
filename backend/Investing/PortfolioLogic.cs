@@ -361,7 +361,7 @@ public static class PortfolioLogic
                 if (inst.LastPriceDate is DateOnly d && (asOf is null || d > asOf)) asOf = d;
                 if (inst.LastPriceAt is DateTime at && (quotedAt is null || at > quotedAt)) quotedAt = at;
                 // "Live" is a claim about now: a quote taken during a session that has since ended is a close.
-                live |= inst.LastPriceSource == "finnhub" && UsMarketClock.IsRegularSession(DateTime.UtcNow);
+                live |= inst.LastPriceSource is "finnhub" or "sheet" && UsMarketClock.IsRegularSession(DateTime.UtcNow);
             }
             else unpriced.Add(inst.Symbol);
             costBasis += cost;
@@ -737,6 +737,11 @@ public static class PortfolioLogic
             catch (MarketDataException e) { return (null, $"could not look {s} up: {e.Message}"); }
             if (info is null)
                 return (null, $"'{s}' is not a US-listed stock or ETF the price provider knows. For anything else, create the instrument first with a name, a currency and price source 'manual'.");
+        }
+        else if (market.Settings.HasSheet)
+        {
+            // The price sheet has no directory to check a ticker against, and the server cannot add
+            // a row to it: the ticker is taken as given and reported as missing until someone does.
         }
         else if (market.Settings.HasFinnhub)
         {

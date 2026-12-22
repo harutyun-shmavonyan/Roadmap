@@ -215,7 +215,7 @@ public static class PortfolioEndpoints
             catch (Exception e) when (e is MarketDataException or HttpRequestException or TaskCanceledException)
             {
                 market.Status.Fail("refresh", e);
-                return Results.Ok(new RefreshResult(market.Settings.HasPolygon, market.Settings.HasFinnhub, null, 0, 0, [e.Message]));
+                return Results.Ok(new RefreshResult(market.Settings.HasPolygon, market.Settings.HasLive, null, 0, 0, [e.Message]));
             }
         });
 

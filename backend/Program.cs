@@ -68,6 +68,7 @@ builder.Services.AddScoped<Roadmap.Api.Reading.ReadingService>();
 builder.Services.AddSingleton(Roadmap.Api.Investing.MarketDataSettings.FromEnvironment());
 builder.Services.AddSingleton<Roadmap.Api.Investing.PolygonClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.FinnhubClient>();
+builder.Services.AddSingleton<Roadmap.Api.Investing.PriceSheetClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.MarketData>();
 builder.Services.AddHostedService<Roadmap.Api.Investing.MarketDataService>();
 
