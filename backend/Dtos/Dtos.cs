@@ -134,7 +134,8 @@ public record PerformanceSummaryDto(
 );
 
 // --- Sprint experiences schedule (at least 2 a week, required to start a sprint) ---
-public record SprintExperienceRefDto(Guid Id, string Title, string? Category, string Status, string Date);
+public record SprintExperienceRefDto(Guid Id, string Title, string? Category, string Status, string Date,
+    string? EndDate = null);
 
 /// <summary>One Monday–Sunday week clipped to the sprint. Met = Scheduled ≥ Required.</summary>
 public record SprintExperienceWeekDto(string WeekStart, string From, string To, int Days,

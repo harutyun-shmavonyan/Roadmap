@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { ExperienceForm, ExperiencesPage, buildTagsByCategory } from './ExperiencesPage';
-import type { ExperienceDto, SprintExperienceSchedule, SprintExperienceWeek } from './types';
+import type { ExperienceDto, SprintExperienceRef, SprintExperienceSchedule, SprintExperienceWeek } from './types';
 import { api } from './api';
 
 // The experiences schedule a sprint carries: at least 2 dated experiences in each Monday–Sunday
@@ -30,6 +30,9 @@ export const fmtDay = (iso: string) => {
   const d = new Date(iso + 'T00:00:00');
   return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.getDate()}`;
 };
+
+/** When an experience is: its day, or its whole period ("Nov 24 – 30"). */
+const fmtWhen = (e: SprintExperienceRef) => e.endDate && e.endDate > e.date ? fmtRange(e.date, e.endDate) : fmtDay(e.date);
 
 /** done of required, with how many are scheduled — the colour says whether the week's minimum is met. */
 export function WeekCount({ w, mode, doneWord = 'done' }: { w: SprintExperienceWeek; mode: 'schedule' | 'done'; doneWord?: string }) {
@@ -63,7 +66,7 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {w.experiences.map(e => {
         const done = e.status === 'done';
-        const missed = !done && e.date < today;
+        const missed = !done && (e.endDate ?? e.date) < today; // a period is missed once it is over
         return (
           <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
             background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', fontSize: 14 }}>
@@ -74,7 +77,7 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
             <span style={{ flex: 1, minWidth: 0, color: missed ? 'var(--text-muted)' : undefined }}>{e.title}</span>
             {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px solid var(--border-subtle)', borderRadius: 4, padding: '1px 6px' }}>{e.category}</span>}
             {done && K.points && <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>+{POINTS_PER_DONE}pt</span>}
-            <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtDay(e.date)}</span>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtWhen(e)}</span>
           </div>
         );
       })}
@@ -134,7 +137,7 @@ export function WeekExperiencesSection({ week, kind = 'experiences' }: { week: S
  * Sprint modal, draft sprint: what Start needs, week by week. Each week lists the experiences
  * dated in it (click one to edit it in the Experiences tab's own form). "+ Add" opens the whole
  * Experiences tab over the sprint modal in schedule mode for that week — the same cards, filters,
- * detail view and form, plus a day picker and "Schedule" (calendar icon) on every planned card.
+ * detail view and form, plus a period (the whole week by default) and "Schedule" (calendar icon) on every planned card.
  */
 export function SprintExperiencesChecklist({ schedule, onAdded, hideHeader }: { schedule: SprintExperienceSchedule; onAdded: () => void; hideHeader?: boolean }) {
   const [all, setAll] = useState<ExperienceDto[] | null>(null);
@@ -178,7 +181,7 @@ export function SprintExperiencesChecklist({ schedule, onAdded, hideHeader }: { 
                   <span style={{ width: 14, color: e.status === 'done' ? 'var(--success)' : 'var(--text-muted)' }}>{e.status === 'done' ? '✓' : '○'}</span>
                   <span style={{ flex: 1, minWidth: 0 }}>{e.title}</span>
                   {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{e.category}</span>}
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtDay(e.date)}</span>
+                  <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtWhen(e)}</span>
                 </button>
               ))}
             </div>

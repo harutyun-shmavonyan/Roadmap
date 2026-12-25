@@ -735,9 +735,10 @@ Experiences tab live, and REST Start, MCP `start_sprint` (refusal lists the shor
 draft sprint's weeks with the experiences dated in each, disables ▶ Start until they are met, and its
 "+ Add" opens **the whole Experiences tab** over the sprint modal (`ExperiencesPage` with its
 `schedule` prop — `ExperienceScheduleMode`: the week's from/to, `onChanged`, `onClose`): the same cards,
-filters, detail view and form, filtered to Planned by default, plus a day picker in a banner,
-"+ New experience" starting on that day, and "📅 Schedule on <day>" on every planned card and its detail
-view (opens `ExperienceForm` with `initialStart`; an end date shifts with it); cards already in the week
+filters, detail view and form, filtered to Planned by default, plus a From–To period in a banner
+that **defaults to the whole week** (2026-12-25, the user's call; clipped to the sprint), "+ New experience" with
+that period, and "📅 Schedule <period>" on every planned card and its detail view (opens `ExperienceForm` with
+`initialPeriod`). It still counts, and earns, on its start date; it reads as missed only once its end date passes; cards already in the week
 say so. Every save, flip or delete calls `onChanged`, so the sprint modal's counts follow. A week's listed
 experience opens `ExperienceForm` to edit. Both are portals over the sprint modal (`SprintExperiences.tsx`). Already-started sprints are not affected by the rule.
 
@@ -759,7 +760,7 @@ inside the card that names the sprint. Escape closes the window unless an experi
 Styles are the `sp-*` block in `styles.css`. A new start condition belongs in the draft card's checklist.
 **On phones** (< 768px) the Sprints window and the Experiences tab opened from it are full-screen sheets
 (safe areas respected, sticky Sprints header, 44px close/⋯ targets, dates and "days left" on separate
-lines); in schedule mode the Experiences cards drop their cover image so "Schedule on <day>" stays in
+lines); in schedule mode the Experiences cards drop their cover image so "Schedule <period>" stays in
 reach. Inline badge icons (`NavIcons.tsx`: `ScalesIcon` for Weighted scoring, `CalendarIcon` for Schedule, `BookIcon` / `PlateIcon` for the Nutrition views) are app-icon tiles — gradient + gloss in `currentColor` (or `tone`), glyph knocked out in `ink` (white; on a filled button pass the button colour as `ink` and `tone="#fff"`). No emoji for these.
 
 ## Sprint network schedule (2026-11-16)

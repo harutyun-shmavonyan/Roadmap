@@ -71,11 +71,11 @@ function when(start: string | null, end: string | null): string | null {
 }
 
 /** How far off a planned thing is, in words a person uses. */
-function howSoon(start: string | null): string | null {
+function howSoon(start: string | null, end: string | null): string | null {
   if (!start) return null;
   const { y, m, d } = parts(start);
   const days = Math.round((Date.UTC(y, m - 1, d) - Date.now()) / 86_400_000);
-  if (days < 0) return 'date passed';
+  if (days < 0) return end && end >= isoToday() ? 'on now' : 'date passed';
   if (days === 0) return 'today';
   if (days === 1) return 'tomorrow';
   if (days < 14) return `in ${days} days`;
@@ -188,7 +188,7 @@ function Card({ x, onOpen, onTag, scheduleAction }: {
 }) {
   const cover = usePicture(x.images[0]?.id);
   const date = when(x.startDate, x.endDate);
-  const soon = x.status === 'planned' ? howSoon(x.startDate) : null;
+  const soon = x.status === 'planned' ? howSoon(x.startDate, x.endDate) : null;
   return (
     // Not a button itself: the card holds buttons (its tags), and a control inside a control is
     // flattened away by screen readers. The title is the real button, and its hit area is
@@ -311,7 +311,7 @@ function Detail({ x, onClose, onEdit, onChanged, onDeleted, onTag, scheduleActio
 }) {
   const [busy, setBusy] = useState(false);
   const date = when(x.startDate, x.endDate);
-  const soon = x.status === 'planned' ? howSoon(x.startDate) : null;
+  const soon = x.status === 'planned' ? howSoon(x.startDate, x.endDate) : null;
 
   const flip = async () => {
     setBusy(true);
@@ -384,31 +384,24 @@ export function buildTagsByCategory(items: ExperienceDto[]): Map<string, string[
 }
 
 /** yyyy-MM-dd shifted by whole days (local calendar). */
-function shiftIso(iso: string, days: number) {
-  const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 /**
  * The experience form — the tab's own, also opened from the sprint modal to schedule experiences.
- * `initialStart` pre-fills the From date (an end date moves with it, keeping a trip's length).
+ * `initialPeriod` pre-fills From and To (To stays blank for a single day).
  */
-export function ExperienceForm({ x, tagsByCategory, onCancel, onSaved, initialStart }: {
+export function ExperienceForm({ x, tagsByCategory, onCancel, onSaved, initialPeriod }: {
   x: ExperienceDto | null; tagsByCategory: Map<string, string[]>;
   onCancel: () => void; onSaved: (saved: ExperienceDto) => void;
-  initialStart?: string;
+  initialPeriod?: Period;
 }) {
   const [title, setTitle] = useState(x?.title ?? '');
   const [category, setCategory] = useState(x?.category ?? '');
   const [tags, setTags] = useState<string[]>(x?.tags ?? []);
   const [status, setStatus] = useState<ExperienceStatus>(x?.status ?? 'planned');
   const [location, setLocation] = useState(x?.location ?? '');
-  const [start, setStart] = useState(initialStart ?? x?.startDate ?? '');
-  const [end, setEnd] = useState(() => {
-    if (initialStart && x?.startDate && x.endDate)
-      return shiftIso(initialStart, Math.round((new Date(x.endDate + 'T00:00:00').getTime() - new Date(x.startDate + 'T00:00:00').getTime()) / 86400000));
-    return initialStart && !x?.startDate ? '' : x?.endDate ?? '';
-  });
+  const [start, setStart] = useState(initialPeriod?.from ?? x?.startDate ?? '');
+  const [end, setEnd] = useState(initialPeriod
+    ? (initialPeriod.to > initialPeriod.from ? initialPeriod.to : '')
+    : x?.endDate ?? '');
   const [description, setDescription] = useState(x?.descriptionMd ?? '');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -520,17 +513,20 @@ export function ExperienceForm({ x, tagsByCategory, onCancel, onSaved, initialSt
 type Filter = 'all' | ExperienceStatus;
 
 /**
- * Schedule mode: the whole tab opened from the sprint modal for one week of a draft sprint. A day
- * picker sits on top, "+ New experience" starts on that day, and every planned card (and its detail
- * view) gets "Schedule" (calendar icon) — the form opens with From set to the day. Every save, status flip or
+ * Schedule mode: the whole tab opened from the sprint modal for one week of a draft sprint. A
+ * From–To period sits on top, the whole week by default; "+ New experience" and "Schedule" (calendar
+ * icon, on every planned card and its detail view) open the form with that period set. Every save, status flip or
  * delete calls `onChanged` so the sprint modal's week counts follow.
  */
+interface Period { from: string; to: string; }
 export interface ExperienceScheduleMode { from: string; to: string; onChanged: () => void; onClose: () => void; }
 
 const isoToday = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+/** "24–30 Nov" — a period without its year, for a button. */
+const shortPeriod = (p: Period) => (when(p.from, p.to) ?? '').replace(/ \d{4}/g, '');
 const shortDay = (iso: string) =>
   new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -538,12 +534,8 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
   const [items, setItems] = useState<ExperienceDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(schedule ? 'planned' : 'all');
-  const [day, setDay] = useState(() => {
-    if (!schedule) return '';
-    const t = isoToday();
-    return t >= schedule.from && t <= schedule.to ? t : schedule.from;
-  });
-  const [formStart, setFormStart] = useState<string | undefined>(undefined);
+  const [period, setPeriod] = useState<Period>({ from: schedule?.from ?? '', to: schedule?.to ?? '' });
+  const [formPeriod, setFormPeriod] = useState<Period | undefined>(undefined);
   const [category, setCategory] = useState<string | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -596,8 +588,8 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
 
   const inWeek = (x: ExperienceDto) => !!schedule && !!x.startDate && x.startDate >= schedule.from && x.startDate <= schedule.to;
   const scheduleActionFor = (x: ExperienceDto) => schedule && x.status === 'planned'
-    ? { label: `Schedule on ${shortDay(day)}`, inWeek: inWeek(x),
-        onClick: () => { setOpen(null); setFormStart(day); setEditing(x); } }
+    ? { label: `Schedule ${shortPeriod(period)}`, inWeek: inWeek(x),
+        onClick: () => { setOpen(null); setFormPeriod(period); setEditing(x); } }
     : undefined;
   const weekCount = schedule ? (items ?? []).filter(inWeek).length : 0;
 
@@ -618,7 +610,7 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
               </div>
             )}
           </div>
-          <button className="btn btn-accent" onClick={() => { setFormStart(schedule ? day : undefined); setEditing('new'); }}>+ New experience</button>
+          <button className="btn btn-accent" onClick={() => { setFormPeriod(schedule ? period : undefined); setEditing('new'); }}>+ New experience</button>
           {schedule && <button className="btn" onClick={schedule.onClose}>Close</button>}
         </div>
 
@@ -629,11 +621,15 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
               <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{weekCount} in this week</div>
             </div>
             <span style={{ flex: 1 }} />
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, fontSize: 13, textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}>
-              Day
-              <input type="date" value={day} min={schedule.from} max={schedule.to}
-                onChange={e => e.target.value && setDay(e.target.value)} style={{ width: 'auto', padding: '6px 10px' }} />
-            </label>
+            <div role="group" aria-label="Period" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="date" aria-label="From" value={period.from} min={schedule.from} max={schedule.to}
+                onChange={e => { const v = e.target.value; if (v) setPeriod(p => ({ from: v, to: p.to < v ? v : p.to })); }}
+                style={{ width: 'auto', minWidth: 0, margin: 0, padding: '6px 8px' }} />
+              –
+              <input type="date" aria-label="To" value={period.to} min={period.from} max={schedule.to}
+                onChange={e => { const v = e.target.value; if (v) setPeriod(p => ({ ...p, to: v })); }}
+                style={{ width: 'auto', minWidth: 0, margin: 0, padding: '6px 8px' }} />
+            </div>
           </div>
         )}
 
@@ -702,14 +698,14 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
       </div>
 
       {opened && editing === null && (
-        <Detail x={opened} onClose={() => setOpen(null)} onEdit={() => { setFormStart(undefined); setEditing(opened); }}
+        <Detail x={opened} onClose={() => setOpen(null)} onEdit={() => { setFormPeriod(undefined); setEditing(opened); }}
           onChanged={replace} onTag={pickTag} scheduleAction={scheduleActionFor(opened)}
           onDeleted={() => { setItems(prev => (prev ?? []).filter(x => x.id !== opened.id)); setOpen(null); schedule?.onChanged(); }} />
       )}
 
       {editing !== null && (
         <ExperienceForm x={editing === 'new' ? null : editing} tagsByCategory={tagsByCategory}
-          initialStart={formStart}
+          initialPeriod={formPeriod}
           onCancel={() => setEditing(null)}
           onSaved={saved => { replace(saved); setEditing(null); setOpen(schedule ? null : saved.id); load(); }} />
       )}

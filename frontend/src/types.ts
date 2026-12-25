@@ -63,7 +63,7 @@ export interface SprintDto { id: string; name: string; startDate: string; endDat
 export interface WorkLogDto { id: string; nodeId: string; nodeTitle: string; date: string; amount: number; unit: string | null; note: string | null; }
 
 /** The experiences a sprint must carry — at least `perWeek` dated in each Monday–Sunday week (SprintExperiences on the server). */
-export interface SprintExperienceRef { id: string; title: string; category: string | null; status: 'planned' | 'done'; date: string; }
+export interface SprintExperienceRef { id: string; title: string; category: string | null; status: 'planned' | 'done'; date: string; /** Last day of a period; null for a single day. */ endDate?: string | null; }
 export interface SprintExperienceWeek {
   weekStart: string; from: string; to: string; days: number;
   required: number; scheduled: number; done: number; met: boolean; experiences: SprintExperienceRef[];

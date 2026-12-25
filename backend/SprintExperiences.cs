@@ -39,7 +39,7 @@ public static class SprintExperiences
         var rows = await db.Experiences.AsNoTracking()
             .Where(e => e.StartDate != null && e.StartDate >= start && e.StartDate <= end)
             .OrderBy(e => e.StartDate).ThenBy(e => e.CreatedAt)
-            .Select(e => new { e.Id, e.Title, e.Category, e.Status, Date = e.StartDate!.Value })
+            .Select(e => new { e.Id, e.Title, e.Category, e.Status, Date = e.StartDate!.Value, e.EndDate })
             .ToListAsync();
 
         var weeks = new List<SprintExperienceWeekDto>();
@@ -51,7 +51,8 @@ public static class SprintExperiences
             var days = to.DayNumber - from.DayNumber + 1;
             var inWeek = rows.Where(r => r.Date >= from && r.Date <= to)
                 .Select(r => new SprintExperienceRefDto(r.Id, r.Title, r.Category,
-                    ExperienceLogic.Wire(r.Status), r.Date.ToString("yyyy-MM-dd")))
+                    ExperienceLogic.Wire(r.Status), r.Date.ToString("yyyy-MM-dd"),
+                    r.EndDate?.ToString("yyyy-MM-dd")))
                 .ToList();
             var required = RequiredFor(days);
             weeks.Add(new SprintExperienceWeekDto(
