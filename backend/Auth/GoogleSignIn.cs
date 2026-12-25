@@ -24,7 +24,7 @@ public sealed class GoogleSignIn(AuthConfig cfg, IHttpClientFactory http)
     public bool Enabled => cfg.Google is not null;
 
     /// <summary>What must survive the round trip to Google, kept in a signed, HttpOnly cookie.</summary>
-    public sealed record Trip(string State, string Nonce, string Verifier, string? Return);
+    public sealed record Trip(string State, string Nonce, string Verifier, string? Return, bool Reset = false);
 
     public sealed record Identity(string Sub, string Email);
 
@@ -40,8 +40,8 @@ public sealed class GoogleSignIn(AuthConfig cfg, IHttpClientFactory http)
         return _discovery.GetConfigurationAsync(ct);
     }
 
-    public static Trip NewTrip(string? returnTo) =>
-        new(Secrets.RandomToken(24), Secrets.RandomToken(24), Secrets.RandomToken(48), returnTo);
+    public static Trip NewTrip(string? returnTo, bool reset = false) =>
+        new(Secrets.RandomToken(24), Secrets.RandomToken(24), Secrets.RandomToken(48), returnTo, reset);
 
     public async Task<string> AuthorizeUrlAsync(Trip trip, string redirectUri, CancellationToken ct)
     {
@@ -54,6 +54,8 @@ public sealed class GoogleSignIn(AuthConfig cfg, IHttpClientFactory http)
             ["scope"] = "openid email", ["state"] = trip.State, ["nonce"] = trip.Nonce,
             ["code_challenge"] = challenge, ["code_challenge_method"] = "S256", ["login_hint"] = g.AllowedEmail,
         };
+        // A reset is worth a deliberate click at Google, not a silent pass on an open Google session.
+        if (trip.Reset) q["prompt"] = "select_account";
         return d.AuthorizationEndpoint + (d.AuthorizationEndpoint.Contains('?') ? '&' : '?') +
                string.Join('&', q.Select(p => $"{p.Key}={Uri.EscapeDataString(p.Value)}"));
     }

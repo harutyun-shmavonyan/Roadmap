@@ -72,7 +72,7 @@ export interface SecuritySession { id: string; current: boolean; method: string;
 export interface SecurityApp { id: string; name: string; access: string; hosts: string[]; connectedAt: string; lastUsedAt: string | null }
 export interface SecurityKey { id: string; name: string; prefix: string; access: string; tools: string[]; paths: string[]; issuedByApp: boolean; createdAt: string; expiresAt: string | null; lastUsedAt: string | null }
 export interface SecurityOverview {
-  password: { set: boolean; setAt: string | null; fromEnvironment: boolean };
+  password: { set: boolean; setAt: string | null; fromEnvironment: boolean; /** Just confirmed with Google: a new password needs no current one. */ resetReady: boolean };
   google: { configured: boolean; linked: boolean; email: string | null };
   twoFactor: { enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number };
   legacy: { on: boolean; tokenLastUsedAt: string | null; mcpSecretConfigured: boolean; mcpSecretLastUsedAt: string | null };
@@ -84,7 +84,7 @@ const S = '/api/security';
 export const security = {
   overview: () => req<SecurityOverview>(S),
   strength: (password: string) => ask<PasswordStrength>(`${S}/password/strength`, { password }),
-  setPassword: (body: { current?: string; code?: string; password: string }) => ask<{ ok: boolean }>(`${S}/password`, body),
+  setPassword: (body: { current?: string; code?: string; reset?: boolean; password: string }) => ask<{ ok: boolean }>(`${S}/password`, body),
   startTwoFactor: () => ask<{ secret: string; uri: string }>(`${S}/2fa/start`),
   confirmTwoFactor: (code: string) => ask<{ recoveryCodes: string[] }>(`${S}/2fa/confirm`, { code }),
   disableTwoFactor: (code: string) => ask<{ ok: boolean }>(`${S}/2fa/disable`, { code }),

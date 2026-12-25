@@ -21,7 +21,7 @@ public static class AuthEndpoints
     record LoginRequest(string? Password);
     record CodeRequest(string? Code);
     record StrengthRequest(string? Password);
-    record PasswordRequest(string? Current, string? Code, string? Password);
+    record PasswordRequest(string? Current, string? Code, string? Password, bool Reset = false);
     record KeyRequest(string? Name, string? Access, int? ExpiresDays, List<string>? Tools, List<string>? Paths);
     record LegacyRequest(bool On);
     record CvLinkRequest(int? Minutes);
@@ -96,7 +96,8 @@ public static class AuthEndpoints
                 await Task.Delay(400);
                 return Error("That code didn't match. Codes change every 30 seconds.", 401);
             }
-            await sec.StartSessionAsync(ctx, pending.Method, true);
+            var session = await sec.StartSessionAsync(ctx, pending.Method, true);
+            if (pending.Reset) sec.SetReset(ctx, s, session);
             return Results.Ok(new { ok = true });
         }).AllowAnonymous();
 
@@ -129,7 +130,9 @@ public static class AuthEndpoints
         {
             var returnTo = SafeReturn(ctx.Request.Query["return"]);
             if (!google.Enabled) return Back("google_off", returnTo);
-            var trip = GoogleSignIn.NewTrip(returnTo);
+            // ?reset=1 is "Forgot password?": the same sign-in, ending on the Security tab with leave
+            // to set a password without the current one.
+            var trip = GoogleSignIn.NewTrip(returnTo, ctx.Request.Query["reset"] == "1");
             ctx.Response.Cookies.Append(OidcCookie, sec.Signer.Sign("oidc", trip, OidcLife), new CookieOptions
             {
                 HttpOnly = true, Secure = sec.IsHttps(ctx), SameSite = SameSiteMode.Lax, Path = "/auth/google", MaxAge = OidcLife, IsEssential = true,
@@ -177,10 +180,15 @@ public static class AuthEndpoints
             if (SecurityService.TwoFactorOn(s))
             {
                 await db.SaveChangesAsync();
-                sec.SetPending(ctx, "google");
-                return Back(null, trip.Return);
+                sec.SetPending(ctx, "google", trip.Reset);
+                return trip.Reset ? Results.Redirect("/#/security") : Back(null, trip.Return);
             }
-            await sec.StartSessionAsync(ctx, "google", false);
+            var session = await sec.StartSessionAsync(ctx, "google", false);
+            if (trip.Reset)
+            {
+                sec.SetReset(ctx, s, session);
+                return Results.Redirect("/#/security");
+            }
             return Results.Redirect(trip.Return ?? "/");
         }).AllowAnonymous();
     }
@@ -205,7 +213,7 @@ public static class AuthEndpoints
                 .OrderByDescending(k => k.CreatedAt).ToListAsync();
             return Results.Ok(new
             {
-                password = new { set = s.PasswordHash is not null, setAt = s.PasswordSetAt, fromEnvironment = s.PasswordHash is null && sec.Config.BootstrapPassword is not null },
+                password = new { set = s.PasswordHash is not null, setAt = s.PasswordSetAt, fromEnvironment = s.PasswordHash is null && sec.Config.BootstrapPassword is not null, resetReady = sec.CanReset(ctx, s) },
                 google = new { configured = google.Enabled, linked = s.GoogleSub is not null, email = s.GoogleEmail },
                 twoFactor = new
                 {
@@ -245,8 +253,11 @@ public static class AuthEndpoints
         {
             var s = await sec.SettingsAsync();
             // Changing the password needs the current one — or, with a second factor set up, a code
-            // from it (the way back in for someone who signs in with Google and forgot the password).
-            if (sec.PasswordAvailable(s))
+            // from it, or a "Forgot password?" trip through Google just completed by this session. The
+            // trip is not a guess, so a door closed by guessing does not hold it up.
+            var reset = req.Reset && sec.CanReset(ctx, s);
+            if (req.Reset && !reset) return Error("That confirmation expired. Confirm with Google again.", 401);
+            if (!reset && sec.PasswordAvailable(s))
             {
                 if (sec.Throttle.LockedFor(SecurityService.PasswordDoor) is TimeSpan wait) return Error(Throttle.Wait(wait), 429);
                 var proven = await sec.CheckPasswordAsync(s, req.Current)
@@ -265,8 +276,9 @@ public static class AuthEndpoints
             s.PasswordSetAt = DateTime.UtcNow;
             var me = Caller.Of(ctx)?.SessionId;
             await db.AuthSessions.Where(x => x.Id != me).ExecuteDeleteAsync();
-            sec.Audit(ctx, "password_changed", Caller.Session, true, "other sessions signed out");
+            sec.Audit(ctx, "password_changed", Caller.Session, true, (reset ? "reset through Google; " : "") + "other sessions signed out");
             await db.SaveChangesAsync();
+            sec.ClearReset(ctx);
             return Results.Ok(new { ok = true });
         });
 

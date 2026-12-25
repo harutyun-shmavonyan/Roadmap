@@ -101,6 +101,8 @@ export function SignIn({ state, onSignedIn, theme, toggleTheme }: {
               <button className="btn btn-accent signin-submit" type="submit" disabled={busy || !password}>
                 {busy ? 'Signing in…' : 'Sign in'}
               </button>
+              {/* Proven through Google; the server then lets the Security tab set a new password. */}
+              {state.methods.google && !ret && <a className="signin-forgot" href="/auth/google/start?reset=1">Forgot password?</a>}
             </form>
           )}
           {!state.methods.password && error && <div className="signin-error" role="alert">{error}</div>}

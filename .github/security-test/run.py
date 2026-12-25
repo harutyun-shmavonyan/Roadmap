@@ -446,8 +446,8 @@ try:
 
     # ══ 11. Google ══
     section("Google sign-in (stand-in provider)")
-    def google(browser, tamper_state=False):
-        s, _ = browser.req("GET", "/auth/google/start")
+    def google(browser, tamper_state=False, reset=False):
+        s, _ = browser.req("GET", "/auth/google/start" + ("?reset=1" if reset else ""))
         loc = browser.location()
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(loc).query)
         code = b64u(os.urandom(12))
@@ -519,17 +519,42 @@ try:
     gb = Browser(); google(gb)
     check(gb.req("POST", "/api/auth/2fa", {"code": codes[2]})[0] == 200, "…but not Google: the owner still gets in")
 
-    # ══ 14. Recovery through the deployment ══
+    # ══ 14. Forgot password, through Google ══
+    section("Password reset")
+    def ready(b): return b.req("GET", "/api/security")[1]["password"]["resetReady"]
+    def set_password(b, new, **proof):
+        return b.req("POST", "/api/security/password", {**proof, "password": new}, headers={"Origin": BASE})
+    RESET_1, RESET_2 = "copper-lantern-meadow-thursday-17", "walnut-harbor-tango-november-83"
+    check(not ready(gb) and set_password(gb, RESET_1, reset=True)[0] == 401, "an ordinary Google sign-in does not allow a reset")
+    rb = Browser(); _, q, after = google(rb, reset=True)
+    check(after == "/#/security" and q.get("prompt") == ["select_account"], "a reset asks at Google and comes back to the Security tab")
+    check(rb.req("GET", "/api/security")[0] == 401 and set_password(rb, RESET_1, reset=True)[0] == 401, "with two-step on, Google alone does not reset")
+    check(rb.req("POST", "/api/auth/2fa", {"code": codes[3]})[0] == 200 and ready(rb), "Google + second factor allows it")
+    check(set_password(rb, "Password12345!", reset=True)[0] == 400, "a weak new password is still refused")
+    ticket = rb.cookie("rm_reset").value
+    check(set_password(gb, RESET_1, reset=True)[0] == 401
+          and gb.req("POST", "/api/security/password", {"reset": True, "password": RESET_1}, headers={"Origin": BASE, "Cookie": f"rm_session={gb.cookie('rm_session').value}; rm_reset={ticket}"})[0] == 401,
+          "the leave belongs to the session that earned it")
+    check(set_password(rb, RESET_1, reset=True)[0] == 200, "the password is reset without the old one, though guessing had closed the password door")
+    check(gb.req("GET", "/api/roadmaps")[0] == 401 and rb.req("GET", "/api/roadmaps")[0] == 200, "…and the other browsers are signed out")
+    replay = {"Origin": BASE, "Cookie": f"rm_session={rb.cookie('rm_session').value}; rm_reset={ticket}"}
+    check(not ready(rb) and Browser().req("POST", "/api/security/password", {"reset": True, "password": RESET_2}, headers=replay)[0] == 401, "one reset, once: a kept ticket is spent")
+    audit = rb.req("GET", "/api/security/audit?limit=20")[1]
+    check(any(a["kind"] == "password_changed" and "reset through Google" in (a["detail"] or "") for a in audit), "the log says it was a reset")
+    check(refused("google_account", email="someone@else.test", sub="other"), "another Google account still gets nowhere")
+
+    # ══ 15. Recovery through the deployment ══
     section("Recovery")
     stop(); start({"AUTH_RECOVERY": "totp"})
-    b, s, r = sign_in(NEW_PASSWORD)
-    check(s == 200 and r.get("twoFactorRequired") is False, "AUTH_RECOVERY=totp turns two-step sign-in off; the password signs in")
+    b, s, r = sign_in(RESET_1)
+    check(sign_in(NEW_PASSWORD)[1] == 401, "after a reset the old password no longer signs in")
+    check(s == 200 and r.get("twoFactorRequired") is False, "AUTH_RECOVERY=totp turns two-step sign-in off; the reset password signs in")
     s, setup = b.req("POST", "/api/security/2fa/start", headers={"Origin": BASE})
     b.req("POST", "/api/security/2fa/confirm", {"code": totp(setup["secret"])}, headers={"Origin": BASE})
     stop(); start({"AUTH_RECOVERY": "totp"})
-    check(sign_in(NEW_PASSWORD)[2].get("twoFactorRequired") is True, "the same value is not applied a second time")
+    check(sign_in(RESET_1)[2].get("twoFactorRequired") is True, "the same value is not applied a second time")
     stop(); start({"AUTH_RECOVERY": "all:2"})
-    check(sign_in(NEW_PASSWORD)[1] == 401 and sign_in(PASSWORD)[1] == 200, "AUTH_RECOVERY=all forgets the in-app password; AUTH_PASSWORD signs in again")
+    check(sign_in(RESET_1)[1] == 401 and sign_in(PASSWORD)[1] == 200, "AUTH_RECOVERY=all forgets the in-app password; AUTH_PASSWORD signs in again")
     check(b.req("GET", "/api/roadmaps")[0] == 401, "…and ends every session")
 finally:
     stop()

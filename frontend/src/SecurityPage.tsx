@@ -90,7 +90,8 @@ function StrengthBar({ strength, typed }: { strength: PasswordStrength | null; t
 }
 
 function PasswordForm({ o, onDone }: { o: SecurityOverview; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
+  const reset = o.password.resetReady; // came back from "Forgot password?" through Google
+  const [open, setOpen] = useState(reset);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [show, setShow] = useState(false);
@@ -112,11 +113,11 @@ function PasswordForm({ o, onDone }: { o: SecurityOverview; onDone: () => void }
     return () => clearTimeout(t);
   }, [next]);
 
-  const hasPassword = o.password.set || o.password.fromEnvironment;
+  const needsCurrent = !reset && (o.password.set || o.password.fromEnvironment);
   const submit = async () => {
     setBusy(true); setError(null);
     // The same box takes the current password or, with two-step sign-in on, an authenticator code.
-    const proof = /^\d{6}$/.test(current.trim()) && o.twoFactor.enabled ? { code: current.trim() } : { current };
+    const proof = reset ? { reset: true } : /^\d{6}$/.test(current.trim()) && o.twoFactor.enabled ? { code: current.trim() } : { current };
     const r = await security.setPassword({ ...proof, password: next });
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
@@ -131,21 +132,23 @@ function PasswordForm({ o, onDone }: { o: SecurityOverview; onDone: () => void }
   );
   return (
     <form className="sec-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
-      {hasPassword && <>
+      {reset && <p className="sec-hint">Confirmed with Google. Choose a new password; the old one stops working.</p>}
+      {needsCurrent && <>
         <label htmlFor="sec-current">Current password{o.twoFactor.enabled ? ' (or a code from your authenticator app)' : ''}</label>
         <input id="sec-current" className="sec-input" type="password" autoComplete="current-password" value={current}
           onChange={e => setCurrent(e.target.value)} autoFocus />
+        {o.google.configured && <a className="sec-hint" href="/auth/google/start?reset=1">Forgot it? Confirm with Google instead</a>}
       </>}
       <label htmlFor="sec-new">New password</label>
       <div className="sec-input-row">
         <input id="sec-new" className="sec-input" type={show ? 'text' : 'password'} autoComplete="new-password" value={next}
-          onChange={e => setNext(e.target.value)} autoFocus={!hasPassword} />
+          onChange={e => setNext(e.target.value)} autoFocus={!needsCurrent} />
         <button type="button" className="btn btn-sm" onClick={() => setShow(s => !s)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
       </div>
       <StrengthBar strength={strength} typed={next.length > 0} />
       {error && <div className="sec-error" role="alert">{error}</div>}
       <div className="sec-row-actions">
-        <button className="btn btn-accent btn-sm" type="submit" disabled={busy || !strength?.acceptable || (hasPassword && !current)}>
+        <button className="btn btn-accent btn-sm" type="submit" disabled={busy || !strength?.acceptable || (needsCurrent && !current)}>
           {busy ? 'Saving…' : 'Save password'}
         </button>
         <button className="btn btn-sm" type="button" onClick={() => { setOpen(false); setError(null); setNext(''); setCurrent(''); }}>Cancel</button>

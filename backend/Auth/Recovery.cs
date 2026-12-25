@@ -5,8 +5,8 @@ using Roadmap.Api.Entities;
 namespace Roadmap.Api.Auth;
 
 /// <summary>
-/// The way back in when a sign-in factor is lost, for whoever controls the deployment — there is
-/// deliberately no "forgot password" door on the public site. Set <c>AUTH_RECOVERY</c> on the
+/// The way back in when a sign-in factor is lost, for whoever controls the deployment. (A forgotten
+/// password alone does not need it when Google sign-in is on: "Forgot password?" goes through Google.) Set <c>AUTH_RECOVERY</c> on the
 /// service and redeploy:
 /// <list type="bullet">
 /// <item><c>totp</c> — turns two-step sign-in off (lost phone and recovery codes).</item>

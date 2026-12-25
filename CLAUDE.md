@@ -145,7 +145,13 @@ to it (`/?return=/oauth/authorize?…`) and gets it back.
   Google sign-in. `/api/auth/login` had no limit at all before this.
 - **Lost a factor** → `AUTH_RECOVERY` on the service, then redeploy (`Recovery.cs`): `totp` (two-step
   off), `password` (`AUTH_PASSWORD` signs in again), `google` (unbind the account), `all` (all three,
-  every session ended). A value applies once (`totp:2` to repeat). There is no "forgot password" page.
+  every session ended). A value applies once (`totp:2` to repeat).
+- **Forgot password** (2026-12-25, the user's ask) goes through Google; there is no email link. "Forgot password?"
+  on the sign-in screen, or "Confirm with Google instead" in the Security tab → `/auth/google/start?reset=1` → the
+  ordinary Google sign-in, second factor included → the Security tab with the new-password form open. The leave is
+  `ResetTicket` (`SecurityService`): signed cookie, ten minutes, tied to that session and to the password it
+  replaces, so it works once. The strength rule still applies and other browsers are signed out. It is shown only
+  when Google sign-in is configured; without Google, `AUTH_RECOVERY=password` is the way.
 
 **The MCP door** (`OAuthServer.cs`, `McpAccess.cs`). The OAuth 2.1 server is as before — metadata,
 open registration with the redirect allowlist (claude.ai, claude.com, chatgpt.com, chat.openai.com,

@@ -40,7 +40,7 @@ public sealed class SecurityService(RoadmapDbContext db, Signer signer, Throttle
     /// <summary>…and whatever its use, this long after sign-in.</summary>
     public static readonly TimeSpan SessionMax = TimeSpan.FromDays(90);
     static readonly TimeSpan PendingLife = TimeSpan.FromMinutes(10);
-    const string PendingCookie = "rm_2fa";
+    const string PendingCookie = "rm_2fa", ResetCookie = "rm_reset";
     public const string KeyPrefix = "rk_";
 
     public AuthConfig Config => cfg;
@@ -120,16 +120,37 @@ public sealed class SecurityService(RoadmapDbContext db, Signer signer, Throttle
 
     // ===== "First factor passed" ticket =====
 
-    public sealed record Pending(string Method);
+    public sealed record Pending(string Method, bool Reset = false);
 
-    public void SetPending(HttpContext ctx, string method) =>
-        ctx.Response.Cookies.Append(PendingCookie, signer.Sign("pending", new Pending(method), PendingLife),
+    public void SetPending(HttpContext ctx, string method, bool reset = false) =>
+        ctx.Response.Cookies.Append(PendingCookie, signer.Sign("pending", new Pending(method, reset), PendingLife),
             CookieOpts(ctx, PendingLife));
 
     public Pending? GetPending(HttpContext ctx) =>
         signer.Verify<Pending>("pending", ctx.Request.Cookies[PendingCookie]);
 
     public void ClearPending(HttpContext ctx) => ctx.Response.Cookies.Delete(PendingCookie, CookieOpts(ctx, null));
+
+    // ===== "Forgot password": proven through Google =====
+
+    /// <summary>
+    /// Lets one session, for ten minutes, set a password without the current one. Issued only at the
+    /// end of a complete Google sign-in (second factor included) that was started as a reset. It
+    /// names the password it replaces, so it is spent the moment a new one is saved.
+    /// </summary>
+    sealed record ResetTicket(Guid Session, long Replaces);
+
+    static long PasswordStamp(AuthSettings s) => s.PasswordSetAt?.Ticks ?? 0;
+
+    public void SetReset(HttpContext ctx, AuthSettings s, AuthSession session) =>
+        ctx.Response.Cookies.Append(ResetCookie, signer.Sign("reset", new ResetTicket(session.Id, PasswordStamp(s)), PendingLife),
+            CookieOpts(ctx, PendingLife));
+
+    public bool CanReset(HttpContext ctx, AuthSettings s) =>
+        signer.Verify<ResetTicket>("reset", ctx.Request.Cookies[ResetCookie]) is { } t
+        && t.Session == Caller.Of(ctx)?.SessionId && t.Replaces == PasswordStamp(s);
+
+    public void ClearReset(HttpContext ctx) => ctx.Response.Cookies.Delete(ResetCookie, CookieOpts(ctx, null));
 
     // ===== Sessions =====
 
@@ -173,6 +194,7 @@ public sealed class SecurityService(RoadmapDbContext db, Signer signer, Throttle
         }
         ctx.Response.Cookies.Delete(SessionCookie(ctx), CookieOpts(ctx, null));
         ClearPending(ctx);
+        ClearReset(ctx);
     }
 
     // ===== Who is calling =====

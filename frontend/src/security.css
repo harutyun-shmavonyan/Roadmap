@@ -17,6 +17,7 @@
 .signin-error { margin: -4px 0 12px; font-size: 13px; color: var(--danger); }
 .signin-submit { width: 100%; padding: 12px; font-size: 15px; justify-content: center; }
 /* Google's button, to its guidelines: neutral surface, its mark, its wording. */
+.signin-forgot { display: block; margin-top: 14px; text-align: center; font-size: 14px; color: var(--accent); }
 .signin-google { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 11px 12px;
   font-size: 15px; font-weight: 500; text-decoration: none; color: #1f1f1f; background: #fff; border: 1px solid #747775; border-radius: var(--radius-sm); }
 .signin-google:hover { background: #f8fafd; }
