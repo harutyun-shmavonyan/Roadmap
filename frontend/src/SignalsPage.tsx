@@ -3,7 +3,7 @@ import { marked } from 'marked';
 import type { SignalRunDto, SignalRunSummaryDto, SignalDto, SignalEvidence, SignalMarket, SignalWatchItem } from './types';
 import { SIGNAL_STATUSES } from './types';
 import { api } from './api';
-import { ThematicCard, ThemesGlossary } from './ThematicCard';
+import { ClosedThemes, ThematicCard, ThemesCards, ThemesGlossary, reportCloses } from './ThematicCard';
 import { safeHtml } from './safeHtml';
 
 // "2026-09-30" -> "30.09.2026"
@@ -368,46 +368,10 @@ export function SignalsPage() {
   );
 }
 
-/* Across the recent thematic weeks: what still waits for a decision, and what was acted on (orders, positions). */
-function ThemesDecisions({ runs, onOpen }: { runs: SignalRunSummaryDto[]; onOpen: (date: string) => void }) {
-  const [rows, setRows] = useState<{ date: string; s: SignalDto }[] | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const recent = runs.filter(r => r.signalCount > 0).slice(0, 8);
-    Promise.all(recent.map(r => api.getSignalRun(r.runDate).catch(() => null))).then(list => {
-      if (cancelled) return;
-      setRows(list.flatMap(run => run ? run.signals.filter(s => s.screen === 'T').map(s => ({ date: run.runDate, s })) : []));
-    });
-    return () => { cancelled = true; };
-  }, [runs]);
-  if (!rows || rows.length === 0) return null;
-  const today = Date.now();
-  const pending = rows.filter(r => r.s.status === 'new' && today - Date.parse(`${r.date}T12:00:00Z`) < 28 * 86400e3);
-  const acted = rows.filter(r => r.s.status === 'acted' && /_entry$/.test(r.s.eventId));
-  if (!pending.length && !acted.length) return null;
-  const line = (r: { date: string; s: SignalDto }, extra: string) => (
-    <div key={r.s.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', padding: '3px 0' }}>
-      <button className="btn btn-ghost btn-sm" onClick={() => onOpen(r.date)} style={{ padding: '0 6px' }}>{fmtDate(r.date)}</button>
-      <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{r.s.title}</span>
-      <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>{extra}</span>
-    </div>
-  );
-  return (
-    <div style={{ marginBottom: 14, padding: '12px 14px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)',
-      background: 'var(--bg-elevated)', fontSize: 13.5 }}>
-      {pending.length > 0 && <Section title={`Waiting for your decision · ${pending.length}`}>
-        {pending.map(r => line(r, `expires ${fmtDate(new Date(Date.parse(`${r.date}T12:00:00Z`) + 28 * 86400e3).toISOString().slice(0, 10))}`))}
-      </Section>}
-      {acted.length > 0 && <Section title={`Entered — add fills to the notes as they happen · ${acted.length}`}>
-        {acted.map(r => line(r, (r.s.notes ?? '').split('\n').filter(Boolean).slice(-2).join(' · ') || 'no limit or fill noted yet'))}
-      </Section>}
-    </div>
-  );
-}
-
 function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispatch<React.SetStateAction<Record<Board, number>>> }) {
   const [allRuns, setRuns] = useState<SignalRunSummaryDto[]>([]);
   const [run, setRun] = useState<SignalRunDto | null>(null);
+  const [latest, setLatest] = useState<SignalRunDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(false);
@@ -432,6 +396,7 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
         const first = list.find(r => onBoard(board, r));
         const latest = first ? await api.getSignalRun(first.runDate).catch(() => null) : null;
         if (cancelled) return;
+        setLatest(latest);
         setRun(latest);
         if (latest) void markRead(latest);
       } catch {
@@ -463,11 +428,8 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
   }, []);
 
   const runs = useMemo(() => allRuns.filter(r => onBoard(board, r)), [allRuns, board]);
+  const [view, setView] = useState<'cards' | 'runs'>('cards');
   const [glossary, setGlossary] = useState(false);
-  const openGlossary = useCallback(() => {
-    setGlossary(true);
-    setTimeout(() => document.getElementById('themes-glossary')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
-  }, []);
   const strip = useMemo(() => runs.slice(0, 14), [runs]);
   const unread = runs.filter(r => !r.isRead).length;
   useEffect(() => {
@@ -498,6 +460,18 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
 
   return (
     <div className="m-flow" style={{ height: '100%', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
+      {/* Themes open on the cards themselves; the Saturday runs they came from, reports included, are the second view. */}
+      {board === 'themes' && <div style={{ padding: '14px 16px 0' }}><div className="th-seg">
+        <button aria-pressed={view === 'cards'} onClick={() => setView('cards')}>Cards</button>
+        <button aria-pressed={view === 'runs'} onClick={() => setView('runs')}>Weekly reports</button>
+      </div></div>}
+      {board === 'themes' && view === 'cards' ? (
+        <div className="th-page">
+          <ThemesCards runs={runs} watch={latest?.watch ?? []} closes={latest ? reportCloses(latest.briefing, latest.runDate) : {}}
+            onOpenRun={d => { setView('runs'); void selectDay(d); }} />
+          <div style={{ marginTop: 18 }}><ThemesGlossary open={glossary} onToggle={() => setGlossary(g => !g)} /></div>
+        </div>
+      ) : <>
       {/* Day picker: a strip of recent days (dot = fired / degraded / quiet) and a select for the rest. */}
       <div style={{ position: 'sticky', top: 0, zIndex: 5, background: 'var(--bg-primary)', borderBottom: '1px solid var(--border-subtle)',
         padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -532,7 +506,6 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
         </div>
 
         {board === 'themes' && <ThemesGlossary open={glossary} onToggle={() => setGlossary(g => !g)} />}
-        {board === 'themes' && <ThemesDecisions runs={runs} onOpen={selectDay} />}
 
         {run.signals.length === 0 && <QuietPanel run={run} />}
 
@@ -541,17 +514,22 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
           <div style={{ marginTop: 14, padding: '14px 16px', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)',
             background: 'var(--bg-elevated)' }}>
             <Prose src={run.briefing} />
+            {isThematicRun(run) && <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border-subtle)', fontSize: 12.5, lineHeight: 1.6, color: 'var(--text-muted)' }}>
+              Words in these reports: <b>proposed (W50)</b> = published in week 50 of the year and still waiting for your decision ·{' '}
+              <b>shadow-tracked</b> = expired without a decision, still followed on paper ·{' '}
+              <b>red team</b> = a second pass that tries to break the thesis (weakened = it found a real objection; broken = the card was dropped).
+            </div>}
           </div>
         )}
 
         {run.signals.length > 0 && <div style={{ marginTop: 14 }}>
           {run.signals.map(s => s.screen === 'T'
-            ? <ThematicCard key={s.id} s={s} onSaved={patchSignal} onHelp={openGlossary} />
+            ? <ThematicCard key={s.id} s={s} onSaved={patchSignal} defaultOpen={run.signals.length === 1} />
             : <SignalCard key={s.id} s={s} runDate={run.runDate} onSaved={patchSignal} />)}
         </div>}
 
         {isThematicRun(run)
-          ? <WatchList items={run.watch ?? []} title="Themes on watch" />
+          ? (run.watch ?? []).length > 0 && <Section title="Themes closed to new entries"><ClosedThemes items={run.watch ?? []} /></Section>
           : !run.briefing && <WatchList items={run.watch ?? []} />}
 
         <Section title="The numbers"><MarketLine markets={run.markets} /></Section>
@@ -572,6 +550,7 @@ function SignalsBoard({ board, onUnread }: { board: Board; onUnread: React.Dispa
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 }

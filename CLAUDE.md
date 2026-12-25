@@ -623,6 +623,23 @@ allowed, each with its distance from the last close, the size and the time stop.
 numbered step per link with its source chips and the lag to the next step; a step with no facts is marked as the one
 the card is betting on, and "What would break it" closes the chain in red. Older runs show the one-line chain.
 
+**Themes redesign (2026-12-25, the user: "needs full redesign… only visuals and how the information is presented").**
+This replaces the layout in the four paragraphs above; the data, the decision panel's writes and the notes convention
+are unchanged. The Themes subtab opens on **Cards** (`ThemesCards` in `ThematicCard.tsx`, styles `themes.css`, `th-*`):
+every thematic card of the last 300 days in one list, whichever Saturday published it, grouped Waiting for your decision
+(nearest deadline first) / Entered / Watching / Past (folded). A row is ticker, theme, "Priced in N of 100" (lateness)
+and confidence chips, the last close against the entry range (`RangeBar`: the range is always the middle half), and the
+days left of the 4-week window. A row opens the card as **a page of its own** with Previous / Next: the plan and the two
+scores stay in view, the theme's maturity is a four-step bar with the stage's meaning in a sentence, the research is in
+tabs (Why · Evidence · What would prove it wrong · Scores · Other companies), then the five questions and the decision.
+Nothing the routine publishes was dropped. Three things are read out of the weekly report's Markdown because they exist
+nowhere else, each with a fallback when the report is written differently: the newest close per open card
+(`reportCloses`, from the "Open cards" table — else the close the card was written on), the report's own line on a card
+with the red-team verdict (`reportNote`), and nothing else. Runs stamp every European card EUR; `planOf` shows the
+exchange's own currency by ticker suffix (`.ST` SEK…). **Weekly reports** is the second view: the old per-run page
+(briefing, that run's cards opening in place, themes closed to new entries, health, technical report) with a line that
+explains "proposed (W50)", "shadow-tracked" and "red team".
+
 ## Portfolio tab — stocks and ETFs (2026-12-20)
 
 Replaces the user's "Assets" Google Sheet for stocks and ETFs (their call: "a real good product with charts and
