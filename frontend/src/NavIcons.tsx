@@ -222,7 +222,7 @@ export const NAV_ICON: Record<string, ReactNode> = {
    badge keeps the meaning of the text it sits in (accent, a price's good/warning colour); on a
    filled button pass `ink` as the button's colour and the tile turns white. */
 
-function Tile({ size, title, ink, tone, children }: {
+export function Tile({ size, title, ink, tone, children }: {
   size: string | number; title?: string; ink: string; tone?: string; children: (ink: string) => ReactNode;
 }) {
   const id = useId().replace(/:/g, '');

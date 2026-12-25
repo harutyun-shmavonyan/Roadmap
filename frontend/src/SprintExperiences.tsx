@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ExperienceForm, ExperiencesPage, buildTagsByCategory } from './ExperiencesPage';
 import type { ExperienceDto, SprintExperienceRef, SprintExperienceSchedule, SprintExperienceWeek } from './types';
 import { api } from './api';
+import { CategoryIcon, ExperiencesIcon, NetworkIcon, PersonIcon, StatusMark } from './ExperienceIcons';
 
 // The experiences schedule a sprint carries: at least 2 dated experiences in each Monday–Sunday
 // week (a clipped week owes its share, rounded up). Start Sprint is refused until every week has
@@ -57,6 +58,10 @@ const KIND = {
   network: { title: 'Network', doneWord: 'met', empty: 'Nobody to meet this week.', points: false, doneTitle: 'Met', missedTitle: 'Date passed — task not completed' },
 } as const;
 
+const SectionIcon = ({ kind }: { kind: ScheduleKind }) => (
+  <span style={{ marginRight: 8 }}>{kind === 'network' ? <NetworkIcon /> : <ExperiencesIcon />}</span>
+);
+
 function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; kind?: ScheduleKind }) {
   const today = todayIso();
   const K = KIND[kind];
@@ -70,14 +75,12 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
         return (
           <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
             background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', fontSize: 14 }}>
-            <span style={{ width: 16, textAlign: 'center', color: done ? 'var(--success)' : missed ? 'var(--danger)' : 'var(--text-muted)', fontWeight: 600 }}
-              title={done ? K.doneTitle : missed ? K.missedTitle : 'Planned'}>
-              {done ? '✓' : missed ? '✕' : '○'}
-            </span>
+            {kind === 'network' ? <PersonIcon /> : <CategoryIcon category={e.category} />}
             <span style={{ flex: 1, minWidth: 0, color: missed ? 'var(--text-muted)' : undefined }}>{e.title}</span>
             {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px solid var(--border-subtle)', borderRadius: 4, padding: '1px 6px' }}>{e.category}</span>}
             {done && K.points && <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>+{POINTS_PER_DONE}pt</span>}
             <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtWhen(e)}</span>
+            <StatusMark state={done ? 'done' : missed ? 'missed' : 'planned'} title={done ? K.doneTitle : missed ? K.missedTitle : 'Planned'} />
           </div>
         );
       })}
@@ -90,7 +93,7 @@ export function SprintExperiencesSection({ schedule, kind = 'experiences' }: { s
   const K = KIND[kind];
   return (
     <div className="perf-section">
-      <h2>{K.title}
+      <h2><SectionIcon kind={kind} />{K.title}
         <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, fontFamily: 'var(--font-mono)',
           color: schedule.done >= schedule.required ? 'var(--success)' : 'var(--text-muted)' }}>
           {schedule.done}/{schedule.required} {K.doneWord} · {schedule.scheduled} scheduled · min {schedule.perWeek}/week
@@ -121,7 +124,7 @@ export function WeekExperiencesSection({ week, kind = 'experiences' }: { week: S
   const K = KIND[kind];
   return (
     <div className="perf-section">
-      <h2>{K.title} <span style={{ marginLeft: 8 }}><WeekCount w={week} mode="done" doneWord={K.doneWord} /></span>
+      <h2><SectionIcon kind={kind} />{K.title} <span style={{ marginLeft: 8 }}><WeekCount w={week} mode="done" doneWord={K.doneWord} /></span>
         {K.points && week.earnedPoints > 0 && (
           <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 600, color: 'var(--success)', fontFamily: 'var(--font-mono)' }}>
             +{week.earnedPoints}pt
