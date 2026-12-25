@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
-import type { ScheduleBlock, ActionableItem, WorkLogDto, SprintDto, ScheduleHabitDto, ScheduleTaskDto, CustomLogDto, ScheduleSubPointDto, ItemPrice } from './types';
+import type { ScheduleBlock, ActionableItem, WorkLogDto, SprintDto, ScheduleHabitDto, ScheduleTaskDto, CustomLogDto, ScheduleSubPointDto, ItemPrice, ExperienceDto } from './types';
 import { api } from './api';
 import { NAV_ICON, ScalesIcon } from './NavIcons';
 import { SprintModal } from './SprintModal';
+import { DayExperiences } from './SprintExperiences';
 import { fmtUnit } from './unitFormat';
 
 interface Props { roadmapId: string; onBack: () => void; }
@@ -115,6 +116,7 @@ export function SchedulePage({ roadmapId, onBack }: Props) {
   const [workLogs, setWorkLogs] = useState<WorkLogDto[]>([]);
   const [habits, setHabits] = useState<ScheduleHabitDto[]>([]);
   const [tasks, setTasks] = useState<ScheduleTaskDto[]>([]);
+  const [experiences, setExperiences] = useState<ExperienceDto[]>([]);
   const [customLogs, setCustomLogs] = useState<CustomLogDto[]>([]);
   const [showCustomLogForm, setShowCustomLogForm] = useState(false);
   const [isRelaxDay, setIsRelaxDay] = useState(false);
@@ -135,6 +137,12 @@ export function SchedulePage({ roadmapId, onBack }: Props) {
   const gridRef = useRef<HTMLDivElement>(null);
   const logInputRef = useRef<HTMLInputElement>(null);
   const logFormRef = useRef<HTMLDivElement>(null);
+
+  // Apart from refresh(): the list is not per day, and the day must still open without it.
+  const loadExperiences = useCallback(async () => {
+    try { setExperiences(await api.getExperiences()); } catch (e) { console.error('Experiences failed to load:', e); }
+  }, []);
+  useEffect(() => { loadExperiences(); }, [loadExperiences]);
 
   const refresh = useCallback(async () => {
     const [sched, all, wl, hb, tk, cl] = await Promise.all([
@@ -286,6 +294,8 @@ export function SchedulePage({ roadmapId, onBack }: Props) {
           ))}
         </div>
       )}
+
+      <DayExperiences all={experiences} date={date} onChanged={loadExperiences} />
 
       {/* Tasks for the day */}
       {tasks.length > 0 && (
@@ -598,7 +608,7 @@ export function SchedulePage({ roadmapId, onBack }: Props) {
       })()}
 
       <button className="sidebar-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
-      {showSprintModal && <SprintModal roadmapId={roadmapId} onClose={() => { setShowSprintModal(false); refresh(); }} />}
+      {showSprintModal && <SprintModal roadmapId={roadmapId} onClose={() => { setShowSprintModal(false); refresh(); loadExperiences(); }} />}
     </div>
   );
 }

@@ -748,6 +748,11 @@ tasks and custom logs, so it moves Performance's earned total, daily points and 
 schedule DTOs carry `earnedPoints`. Like completed tasks, it is not added to the day view's Earned
 figure.
 
+**Day page (2026-12-25, the user's ask):** `DayExperiences` shows a row of cards above the day's tasks for every
+experience whose date or period covers the day — tick for done, click the title for the form; no sprint needed.
+Icons for these surfaces (a tile per category, section tiles, status marks) are in `ExperienceIcons.tsx`; a new
+category needs a glyph there, or it falls back to Misc's.
+
 ## Sprints window — layout (2026-11-16 redesign)
 
 `SprintModal.tsx` (opened from the day view and Performance): **Active** sprint as a card (badge, dates,

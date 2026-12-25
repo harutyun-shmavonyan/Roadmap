@@ -137,6 +137,57 @@ export function WeekExperiencesSection({ week, kind = 'experiences' }: { week: S
 }
 
 /**
+ * Day page: the experiences on this day — dated to it, or whose period covers it. The box marks one
+ * done (or back to planned), the title opens the experience form. Shown with or without a sprint.
+ */
+export function DayExperiences({ all, date, onChanged }: { all: ExperienceDto[]; date: string; onChanged: () => Promise<void> | void }) {
+  const [editing, setEditing] = useState<ExperienceDto | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const tagsByCategory = useMemo(() => buildTagsByCategory(all), [all]);
+  const today = all
+    .filter(x => x.startDate && x.startDate <= date && (x.endDate ?? x.startDate) >= date)
+    .sort((a, b) => a.startDate!.localeCompare(b.startDate!) || a.createdAt.localeCompare(b.createdAt));
+
+  const toggle = async (x: ExperienceDto) => {
+    setBusy(x.id); setError('');
+    try { await api.setExperienceStatus(x.id, x.status === 'done' ? 'planned' : 'done'); await onChanged(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(null); }
+  };
+
+  if (today.length === 0) return null;
+  return (
+    <div className="sched-tasks-row" role="group" aria-label="Experiences">
+      {today.map(x => {
+        const done = x.status === 'done';
+        return (
+          <div key={x.id} className={`sched-task-card ${done ? 'completed' : ''}`}>
+            <button className={`task-check ${done ? 'checked' : ''}`} disabled={busy === x.id}
+              aria-pressed={done} aria-label={`${x.title}: done`} title={done ? 'Back to planned' : 'Mark done'}
+              onClick={() => toggle(x)}>{done ? '✓' : ''}</button>
+            <CategoryIcon category={x.category} size={22} />
+            <button type="button" className="task-title" title="Open in the experience form" onClick={() => setEditing(x)}
+              style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
+              {x.title}
+            </button>
+            <span className="task-meta">
+              {x.endDate && x.endDate > x.startDate! ? `${fmtRange(x.startDate!, x.endDate)} · ` : ''}{POINTS_PER_DONE}pt
+            </span>
+          </div>
+        );
+      })}
+      {error && <span role="alert" style={{ color: 'var(--danger)', fontSize: 13 }}>{error}</span>}
+      {editing && createPortal(
+        <ExperienceForm x={editing} tagsByCategory={tagsByCategory}
+          onCancel={() => setEditing(null)}
+          onSaved={() => { setEditing(null); onChanged(); }} />,
+        document.body)}
+    </div>
+  );
+}
+
+/**
  * Sprint modal, draft sprint: what Start needs, week by week. Each week lists the experiences
  * dated in it (click one to edit it in the Experiences tab's own form). "+ Add" opens the whole
  * Experiences tab over the sprint modal in schedule mode for that week — the same cards, filters,
