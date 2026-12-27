@@ -240,6 +240,7 @@ app.MapSignalEndpoints();
 app.MapStorageEndpoints();
 app.MapReadingEndpoints();
 app.MapPortfolioEndpoints();
+app.MapResearchEndpoints();
 
 // OAuth for the MCP door: discovery, client registration, the consent page and the token endpoint.
 app.MapOAuthEndpoints(oauth, issuer);

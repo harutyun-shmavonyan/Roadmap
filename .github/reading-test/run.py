@@ -104,3 +104,37 @@ ok('empty editions, persistent preferences, pagination and MCP/REST parity')
 req('GET','/api/newsletters')
 ok('existing newsletter API remains available')
 print('All reading integration checks passed.')
+
+# Same disposable app. Test the research workflow with synthetic fixtures only.
+book=req('POST','/api/portfolio/portfolios',{'name':'Research fixture','baseCurrency':'USD','tracksCash':False})
+pid=book['id']
+root='/api/research/'+pid
+req('PUT','/api/portfolio/instruments/TESTX',dict(name='Fixture',type='stock',currency='USD',priceSource='manual',price=50,priceDate=day))
+req('POST','/api/portfolio/portfolios/'+pid+'/transactions',dict(symbol='TESTX',type='buy',quantity=2,price=50,date=day))
+ctx=mcp('get_investment_context',{'portfolio_id':pid})
+assert ctx['snapshot']['holdings'][0]['symbol']=='TESTX', ctx
+assert pid in [x['id'] for x in mcp('get_investment_context')['portfolios']]
+model=mcp('get_equity_valuation',{'cash_per_share':5,'growth':0,'discount':10,'terminal':0,'price':50})
+assert model['fairValue']==50 and abs(model['impliedGrowthPct'])<0.01,model
+brief=mcp('get_investment_contract')['example']
+brief.update(headline='Research fixture published',snapshotKey=ctx['snapshot']['key'])
+def publish(x):
+    return mcp('publish_investment_brief',dict(portfolio_id=pid,report_json=json.dumps(x)))
+assert 'error' in publish(brief)
+held={**brief['calls'][0],'symbol':'TESTX','referencePrice':None,'priceDate':None,'action':'hold'}
+brief['calls'].append(held)
+assert 'error' in publish({**brief,'snapshotKey':'obsolete'})
+assert 'error' in publish({**brief,'sources':[dict(title='X',date=day,url='javascript:alert(1)')]})
+saved=publish(brief)
+assert not saved['reused'],saved
+assert publish(brief)['reused']
+assert 'error' in publish({**brief,'headline':'changed'})
+bid=saved['id']
+assert req('GET',root+'/')['history'][0]['id']==bid
+assert req('GET',root+'/'+bid)['brief']['report']['headline']==brief['headline']
+req('POST',root+'/'+bid+'/decision/TESTX',{'choice':'trade'},400)
+req('POST',root+'/'+bid+'/decision/TESTX',{'choice':'watch','note':'Fixture'})
+assert mcp('get_investment_history',dict(portfolio_id=pid,brief_id=bid))['decisions'][0]['choice']=='watch'
+assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
+assert mcp('get_investment_metrics',dict(portfolio_id=pid))['candidates']==0
+ok('investment context, coverage, safe sources, immutable reports, DCF, decisions and unchanged portfolio ledger')
