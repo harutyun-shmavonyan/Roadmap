@@ -223,7 +223,7 @@ public static class Desk
                 h==null?v?.Price:null,h==null?v?.PriceDate:null,h==null?v?.Currency:null));
         }
         var open=book.Positions.Count(x=>Missing(x.Instrument.Symbol,rows).Length>0);
-        if(open>0)warnings.Add($"{open} holdings need additional work. See Coverage for the missing steps.");
+        if(open>0)warnings.Add($"Holdings needing further work · {open}. See Coverage for the missing steps.");
         return await ResearchBook.Publish(db,id,J(new BriefInput($"desk-{Day:yyyy-MM-dd}-{b.Revision}",b.SnapshotKey,Day,b.Headline,
             b.Summary,b.Macro,b.Risk,warnings.ToArray(),calls.ToArray(),b.Sources)));
     }

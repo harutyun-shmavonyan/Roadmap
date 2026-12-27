@@ -143,6 +143,12 @@ function Outcomes({m,events,open}:{m?:Metrics;events:Decision[];open:(id:string,
       <strong>{r.symbol}</strong><span className={'ir-tag '+r.action}>{r.action}</span><span>{r.first} – {r.last} · {pct(r.stock)} vs {r.bench} {pct(r.index)}<small>{r.total?'With distributions':'Price only'} · {r.confidence} · price drawdown {pct(r.drawdown)}</small></span><b>{sign(r.edge)} pp</b>
     </button>)}
     <small>400 days of calls. Each comparison starts at the first common close after publication. Both endpoints require same-currency prices within 7 days. Positive means the stock beat its benchmark for buy/add or lagged for trim/exit. Dividends are included as cash only when both series have verified coverage. Excludes fees and tax. Repeated calls can overlap. Decision filters use your latest recorded choices from the last 500 events.</small>
+    {!!results.length&&<><h3>Outcome by confidence</h3><div className="ir-grid">{['high','medium','low','unrated'].map(tier=>{
+      const group=results.filter(x=>(['high','medium','low'].includes(x.confidence)?x.confidence:'unrated')===tier);
+      if(!group.length)return null;
+      const hit=group.filter(x=>x.edge>0).length, avg=group.reduce((a,x)=>a+x.edge,0)/group.length;
+      return <div key={tier}><small>{tier} · {group.length} comparisons</small><h3>{hit} favorable · {sign(avg)} pp</h3><small>{group.length<20?'Small sample':'Descriptive only'}</small></div>;
+    })}</div></>}
     <h3>Watch outcomes · {watched.length}</h3><p>{watched.map(r=>r.symbol+' '+sign(r.edge)+' pp').join(' · ')||'No mature watch comparisons'}</p>
     <small>Missing price series · {m.unscored.join(', ')||'None identified'}</small>
     <h3>Actual ledger results</h3><p>Realized {number(m.actual.realized)} · Unrealized {number(m.actual.unrealized)} · Dividends {number(m.actual.dividends)} · Fees {number(m.actual.fees)} · Total gain {number(m.actual.totalGain)}</p>
@@ -170,6 +176,38 @@ export function IntelligencePage() {
       <a href="#/portfolio">Open Portfolio →</a></section></div>:<Workspace key={id+tick} id={id}/>}
   </div>;
 }
+function CompareCapital({book,ideas,queue}:{book:PortfolioDto;ideas:Idea[];queue:Desk['queue']}){
+  const [amount,setAmount]=useState(1000),[cap,setCap]=useState(''),[loss,setLoss]=useState(''),[choice,choose]=useState('');
+  const budget=Number.isFinite(amount)&&amount>0?amount:0;
+  const priced=book.summary.marketValue, after=priced+budget;
+  const rows=ideas.flatMap(c=>{
+    if(!c.value||c.value.currency!==book.baseCurrency)return [];
+    const p=book.positions.find(x=>x.instrument.symbol===c.symbol);
+    const q=queue.find(x=>x.symbol===c.symbol);
+    const price=p?.instrument.lastPrice??c.referencePrice, date=p?.instrument.lastPriceDate??c.priceDate;
+    if(!price||!date||q?.missing.length||!after)return [];
+    const w=((p?.marketValue??0)+budget)/after*100;
+    const cases=[c.value.bear,c.value.base,c.value.bull].map(v=>budget*(v/price-1));
+    const breaches=[cap!==''&&w>Number(cap)?'weight':'',loss!==''&&-cases[0]>Number(loss)?'loss':''].filter(Boolean);
+    return [{symbol:c.symbol,price,date,w,cases,breaches}];
+  });
+  const selected=rows.find(r=>r.symbol===choice)??rows[0];
+  return <section className="ir-panel"><h3>Compare new capital · {book.baseCurrency}</h3>
+    <small>What if you added cash to one position? These are local illustrations. The limits below are optional and never place orders or update your mandate.</small>
+    <div className="ir-grid">
+    <label>New money<input aria-label="New money" type="number" min={0} value={amount||''} onChange={e=>setAmount(Number(e.target.value))}/></label>
+    <label>Position limit (%)<input type="number" min={0} max={100} placeholder="Unset" value={cap} onChange={e=>setCap(e.target.value)}/></label>
+    <label>Loss limit on new money<input type="number" min={0} placeholder="Unset" value={loss} onChange={e=>setLoss(e.target.value)}/></label>
+    </div>
+    <div className="ir-spread"><label>Scenario <select value={selected?.symbol??''} onChange={e=>choose(e.target.value)}>{rows.map(r=><option key={r.symbol} value={r.symbol}>{r.symbol}{r.breaches.length?' · exceeds limit':''}</option>)}</select></label>
+    <span>Cash alternative · {number(budget)} before interest</span></div>
+    {selected&&budget>0?<><p>{selected.symbol} at {number(selected.price)} as of {selected.date} · direct weight after contribution {pct(selected.w)}</p>
+    <div className="ir-grid">{selected.cases.map((v,i)=><div key={i}><small>{['Bear','Base','Bull'][i]} · gain or loss</small><h2>{sign(v)}</h2></div>)}</div>
+    {!!selected.breaches.length&&<div className="ir-warn">Exceeds your {selected.breaches.join(' and ')} limit.</div>}
+    <small>Within any entered limits · {rows.filter(r=>!r.breaches.length).map(r=>r.symbol).join(', ')||'None'}. Scenarios use different horizons. Includes current same-currency models only. Excludes fund overlap, fees, tax and current cash.</small></>:<small>No comparable model or positive contribution available.</small>}
+  </section>;
+}
+
 function Evidence({item:r}:{item:ResearchItem}){
   const n=r.note;
   return <details className="ir-panel ir-proof">
@@ -232,6 +270,7 @@ function Workspace({id}:{id:string}) {
   const eligible=queue.filter(x=>x.values.length===3 && !x.missing.includes('valuation'));
   const proposals=calls.filter(x=>['buy','trim','exit','add'].includes(x.action));
   const notes=(...jobs:string[])=>work.filter(x=>jobs.includes(x.job)).map(r=><Evidence key={r.job+r.symbol} item={r}/>);
+  const overdue=desk?.jobs.filter(x=>x.due<desk.day||!x.day).map(x=>x.job)??[];
   const pending=loading||!!selected&&!detail;
   return <>
     <nav className="ir-nav" aria-label="Investment research">{tabs.map(t=><button key={t} aria-current={tab===t?'page':undefined}
@@ -243,6 +282,7 @@ function Workspace({id}:{id:string}) {
     {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>setFocus('')}>← Back to {tab.toLowerCase()}</button>
       <Dossier key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Briefing'&&<>
+      {!historical&&!!overdue.length&&<div className="ir-warn">Overdue or awaiting results · {overdue.join(', ')}</div>}
       {historical&&<div className="ir-warn">Archived report · {report?.day} <button onClick={()=>open(latest)}>Return to latest</button></div>}
       {report&&!historical&&(changed||report.day!==ymd())&&<div className="ir-warn">{changed?'Your holdings have changed since publication.':'This report is from '+report.day+'.'} Review the current ledger before acting.</div>}
       <section className="ir-hero">
@@ -257,7 +297,7 @@ function Workspace({id}:{id:string}) {
       {desk&&!historical&&<section className="ir-panel"><div className="ir-spread"><h3>Research coverage · {complete.length} / {queue.length}</h3><button onClick={()=>setTab('Coverage')}>Inspect gaps →</button></div>
       <small>{eligible.length} company models · {queue.filter(q=>q.method==='fund'&&!q.missing.includes('valuation')).length} fund assessments · {proposals.length} trade proposals</small>
       <div className="ir-meter"><i style={{width:(100*complete.length/Math.max(1,queue.length))+'%'}}/></div></section>}
-      {report?<>{report.warnings.map((w,i)=><div key={i} className="ir-warn">{w}</div>)}
+      {report?<>{report.warnings.map((w,i)=><div key={i} className="ir-warn">{w.replace(/^1 holdings need /,"1 holding needs ")}</div>)}
         <section className="ir-panel"><h3>Decisions and watch points</h3>{calls.length?calls.map(row):<p>No actionable developments.</p>}</section>
         <div className="ir-grid"><section className="ir-panel"><h3>Market context</h3><p>{report.macro}</p></section>
         <section className="ir-panel"><h3>Risks to monitor</h3><p>{report.risk}</p></section></div>
@@ -287,6 +327,16 @@ function Workspace({id}:{id:string}) {
     {tab==='Valuations'&&<>
        <section className="ir-panel"><h3>Per-share scenarios · {eligible.length} current holding models</h3>
        <small>Expand a model for the drivers, assumptions and source dates. Ranges are sensitivities. Funds use exposure analysis. An unresolved case has no price target.</small></section>
+       {report&&<section className="ir-panel"><h3>Published prices and ranges · {report.day}</h3>
+       <small>Reference close, scenarios per share and change to the central case. Select a company for its assumptions.</small>
+       {calls.map(c=>{
+        const price=snapshot.find(p=>p.symbol===c.symbol)?.price??c.referencePrice;
+        if(!price||!c.value)return null;
+        const v=c.value;
+        return <button key={c.symbol} className="ir-row" onClick={()=>setFocus(c.symbol)}><strong>{c.symbol}</strong><span>{number(price)} {v.currency}</span>
+        <span>{number(v.bear)} · <b>{number(v.base)}</b> · {number(v.bull)}</span><b>{sign((v.base/price-1)*100)}%</b></button>;
+       })}</section>}
+       <h3>Latest model inputs</h3>
        {notes('valuation')}
     </>}
     {tab==='Industry Radar'&&<>
@@ -309,6 +359,7 @@ function Workspace({id}:{id:string}) {
     </section>}
     {tab==='Risk'&&<>{report&&<section className="ir-panel"><h3>Research view · {report.day}</h3><p>{report.risk}</p></section>}<Risk book={book} m={metrics}/>{metrics&&<section className="ir-panel"><h3>Known fund overlap</h3><small>Partial constituent coverage · {metrics.funds.map(f=>f.symbol+" "+pct(f.covered)).join(" · ")||"Pending"}</small><p>{Object.entries(metrics.overlap).map(([k,v])=>k+" +"+number(v)+" pp").join(" · ")||"No verified overlaps yet"}</p></section>}{notes("risk")}</>}
     {tab==='Allocation'&&<section className="ir-panel"><h3>Capital allocation</h3>
+      {!changed&&report?.day===ymd()&&desk&&<CompareCapital book={book} ideas={calls} queue={queue}/>}
       <p>Current weights exclude cash. Targets are proposals from the latest report. A dash means no target was supplied.</p>
       {changed&&<div className="ir-warn">The portfolio changed after publication. Target comparisons are hidden.</div>}
       <div className="ir-grid"><div><small>Invested</small><h2>{number(book.summary.marketValue)} {book.baseCurrency}</h2></div>
@@ -337,4 +388,5 @@ function Workspace({id}:{id:string}) {
     </div>
   </>;
 }
+
 

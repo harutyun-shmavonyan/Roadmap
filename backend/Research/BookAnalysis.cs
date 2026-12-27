@@ -71,7 +71,7 @@ public static class BookAnalysis
             }
         decimal? Income(string s,DateOnly start,DateOnly end)
         {
-            if(!adjustments.TryGetValue(s,out var n)||n.PriceDate<end||n.Unit==null||
+            if(!adjustments.TryGetValue(s,out var n)||n.Currency!=currencies[s]||n.PriceDate<end||n.Unit==null||
                 !DateOnly.TryParse(n.Unit,out var from)||from>start||n.Distributions==null)return null;
             return n.Distributions.Where(x=>x.Key>start&&x.Key<=end).Sum(x=>x.Value);
         }

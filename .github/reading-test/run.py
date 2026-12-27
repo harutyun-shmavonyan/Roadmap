@@ -183,3 +183,21 @@ assert len(desk()['queue'][0]['missing'])==3
 assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
 ok('validated depth, stale events, independent review, valuation reconciliation, append-only retries and ledger isolation')
 
+
+# Release the event only after re-research, then prove publication and archive behavior.
+for stage,packet in [('fundamentals',fund),('valuation',v),('challenge',{**item,'reviewer':'separate'})]:
+    assert submit(stage,packet,'fresh')['created']==1
+external={**v,'symbol':'EXAMPLE','method':'dcf','price':50,'priceDate':today,'drivers':[30,50,80],'multipliers':[1,1,1],
+          'dcf':dict(cashPerShare=5,growth=0,discount=10,terminal=0)}
+assert 'error' in submit('valuation',{**external,'drivers':[30,60,80]})
+assert submit('valuation',external)['created']==1
+report=decide('hold')
+assert 'id' in report, report
+assert decide('hold')['reused']
+assert req('GET',root+'/')['history'][0]['id']==report['id']
+assert len(req('GET',root+'/')['history'])==1
+assert req('GET',root+'/'+bid)['decisions'][0]['choice']=='watch'
+assert req('GET',root+'/'+report['id'])['brief']['report']['calls'][0]['value']['base']==40
+assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
+ok('validated successful committee, retained archive and reconciled forward and DCF models')
+
