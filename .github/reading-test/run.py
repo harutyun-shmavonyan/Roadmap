@@ -138,3 +138,48 @@ assert mcp('get_investment_history',dict(portfolio_id=pid,brief_id=bid))['decisi
 assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
 assert mcp('get_investment_metrics',dict(portfolio_id=pid))['candidates']==0
 ok('investment context, coverage, safe sources, immutable reports, DCF, decisions and unchanged portfolio ledger')
+
+
+# Reject a complete-looking but unsupported research packet, then prove recovery.
+def desk(section='summary'):
+    return mcp('get_research_desk',dict(portfolio_id=pid,section=section))
+q=desk()
+assert len(q['queue'][0]['missing'])==3,q
+today=q['day']
+links=[dict(title='Fixture report',date=today,url='https://www.sec.gov/fixture/'+x) for x in ('one','two')]
+item=dict(symbol='TESTX',finding='An illustrative 15% revenue increase with 10% margin in this synthetic quarter for the integration suite.',
+          risk='Simulated demand may fall after inventory normalizes.',test='Look for a 10% reversal in the next result.',sources=links)
+def submit(job,data,rev='test1'):
+    return mcp('submit_research_work',dict(portfolio_id=pid,work_json=json.dumps(dict(snapshotKey=q['snapshotKey'],day=today,job=job,revision=rev,items=[data]))))
+def decide(action):
+    payload=dict(snapshotKey=q['snapshotKey'],day=today,revision='test',headline='Research fixture published',summary='Test',macro='Test',risk='Test',warnings=[],sources=links,
+        decisions=[dict(symbol='TESTX',action=action,reason='A fixture with a tested case and no evidence for a larger position.',horizon='1 year',priority='normal',funding='Retain available cash against the fixture case.'),
+        dict(symbol='EXAMPLE',action='watch',reason='Insufficient evidence for opening an investment.',horizon='1 year',priority='normal',funding='Retain available cash.')])
+    return mcp('publish_committee_review',dict(portfolio_id=pid,review_json=json.dumps(payload)))
+assert 'error' in decide('hold')
+assert 'error' in submit('fundamentals',item)
+fund={**item,'capital':'This synthetic balance sheet carries no financial debt.','quality':'Simulated gross margin measured against historical margin.','catalyst':'Next quarterly earnings release.'}
+assert 'error' in submit('fundamentals',{**fund,'sources':links[:1]})
+assert 'error' in submit('fundamentals',{**fund,'sources':[links[0],{**links[1],'date':'2099-01-01'}]})
+assert submit('fundamentals',fund)['created']==1
+assert submit('fundamentals',fund)['created']==0
+assert 'error' in submit('fundamentals',{**fund,'finding':'Rewritten history should never be accepted with the same key.'})
+v={**item,'method':'earnings','currency':'USD','drivers':[2,4,6],'multipliers':[8,10,12],'unit':'EPS','confidence':'medium'}
+assert 'error' in submit('valuation',{**v,'drivers':[8,4,1]})
+assert 'error' in submit('valuation',{**v,'currency':'EUR'})
+assert submit('valuation',v)['created']==1
+assert 'error' in decide('hold')
+assert submit('challenge',{**item,'reviewer':'self'})['created']==1
+assert 'error' in decide('add')
+assert not desk()['queue'][0]['missing']
+assert desk()['queue'][0]['values']==[16,40,72]
+assert req('GET',root+'/analysis')['possible']==0
+# Verify the committee can resolve a real case in a separate run without changing ledger data.
+assert 'error' in decide('hold') # external watch still needs evidence
+assert submit('news',{**item,'symbol':'BOOK','affected':['TESTX']})['created']==1
+assert len(desk()['queue'][0]['missing'])==3
+assert submit('news',{**item,'symbol':'BOOK'},'test2')['created']==1
+assert len(desk()['queue'][0]['missing'])==3
+assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
+ok('validated depth, stale events, independent review, valuation reconciliation, append-only retries and ledger isolation')
+

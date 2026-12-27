@@ -1,3 +1,132 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Roadmap.Api.Data;
+using Roadmap.Api.Investing;
+
+namespace Roadmap.Api.Research;
+
+public record Note(string Symbol,string Finding,string Risk,string Test,Citation[] Sources,
+    string? Capital=null,string? Quality=null,string? Catalyst=null,string? Method=null,
+    string? Unit=null,decimal[]? Drivers=null,decimal[]? Multipliers=null,
+    string? Currency=null,decimal? Price=null,DateOnly? PriceDate=null,
+    string? Status=null,string? Confidence=null,string[]? Affected=null,
+    Dictionary<string,decimal>? Constituents=null,string? Reviewer=null,EquityModel? Dcf=null,
+    Dictionary<DateOnly,decimal>? Distributions=null);
+public record Submission(string SnapshotKey,DateOnly Day,string Job,string Revision,Note[] Items);
+public record Verdict(string Symbol,string Action,string Priority,string Reason,string Funding,string Horizon);
+public record Resolution(string SnapshotKey,DateOnly Day,string Revision,string Headline,string Summary,
+    string Macro,string Risk,string[] Warnings,Citation[] Sources,Verdict[] Decisions);
+public record Written(string Job,string Symbol,DateOnly Day,DateTime Stamp,string Revision,Note Note);
+public sealed class WorkRecord
+{
+    public string Job {get;set;} = "";
+    public string Symbol {get;set;} = "";
+    public DateOnly Day {get;set;}
+    public DateTime Stamp {get;set;}
+    public string Revision {get;set;} = "";
+    public string Body {get;set;} = "";
+}
+public static class Desk
+{
+    public static readonly string[] Jobs=["news","monitor","fundamentals","valuation","discovery","industry","challenge","risk","allocation","audit","quarterly","returns"];
+    public static readonly string[] Research=["fundamentals","valuation","challenge"];
+    public static DateOnly Day=>ResearchBook.Today;
+    public static string J(object x)=>JsonSerializer.Serialize(x,ResearchBook.Json);
+    public static async Task<Written[]> Read(RoadmapDbContext db,Guid id)
+    {
+        var rows=await db.Database.SqlQuery<WorkRecord>($"""
+            SELECT DISTINCT ON(job,symbol) job AS "Job", symbol AS "Symbol", day AS "Day",stamp AS "Stamp",
+              revision AS "Revision", payload::text AS "Body" FROM research_work
+            WHERE book={id} ORDER BY job,symbol,stamp DESC
+            """).ToListAsync();
+        // A later quiet news report must not clear an outstanding material event.
+        var events=await db.Database.SqlQuery<WorkRecord>($"""
+            SELECT job AS "Job", symbol AS "Symbol", day AS "Day",stamp AS "Stamp",
+              revision AS "Revision", payload::text AS "Body" FROM research_work
+            WHERE book={id} AND job IN ('news','monitor','quarterly') AND day>={Day.AddDays(-91)}
+              AND jsonb_typeof(payload->'affected')='array' ORDER BY stamp DESC
+            """).ToListAsync();
+        return rows.Concat(events).DistinctBy(r=>(r.Job,r.Symbol,r.Stamp)).Select(r=>new Written(r.Job,r.Symbol,r.Day,r.Stamp,r.Revision,
+            JsonSerializer.Deserialize<Note>(r.Body,ResearchBook.Json)!)).ToArray();
+    }
+    public static async Task<PortfolioDto> Book(RoadmapDbContext db,Guid id)=>
+        await PortfolioLogic.OverviewAsync(db,await db.Portfolios.AsNoTracking().SingleAsync(p=>p.Id==id));
+    static bool Text(string? s,int n=16)=>s!=null && s.Trim().Length>=n && s.Length<=4000;
+    static bool Identifier(string s)=>s!=null && Regex.IsMatch(s,@"\A[A-Za-z0-9_-]{1,48}\z");
+    static bool Valid(Citation c)=>c!=null && Text(c.Title,3) && c.Date>new DateOnly(1990,1,1) && c.Date<=Day
+        && Uri.TryCreate(c.Url,UriKind.Absolute,out var u) && u.Scheme=="https" && u.UserInfo=="" &&
+           u.Host.Contains('.') && !u.IsLoopback && u.Host!="example.org";
+    static bool Ticker(string s)=>s!=null && Regex.IsMatch(s,@"\A[A-Z0-9.^_-]{1,20}\z");
+    static string? Validate(string job,Note n)
+    {
+        if (!Ticker(n.Symbol) || (!Research.Contains(job) && job is not ("discovery" or "returns") && n.Symbol!="BOOK") ||
+            (Research.Contains(job) && n.Symbol=="BOOK")) return "Invalid symbol or scope";
+        if(!Text(n.Finding,40)||!Text(n.Risk)||!Text(n.Test)||new[]{n.Finding,n.Risk,n.Test}.Distinct().Count()!=3)
+            return "Provide distinct evidence, downside and falsification test";
+        if(n.Sources==null || n.Sources.Length>12 || n.Sources.Any(x=>!Valid(x))) return "Bad source or date";
+        if(n.Status is not (null or "blocked" or "pending" or "shortlist" or "excluded" or "complete")) return "Unknown status";
+        if(n.Affected?.Any(s=>!Ticker(s))==true || n.Affected?.Length>500) return "Invalid event symbols";
+        if(n.Constituents is {} parts && (parts.Any(x=>!Ticker(x.Key)||x.Value<=0)||parts.Values.Sum()>100.1m)) return "Invalid weights";
+        if(n.Status is "blocked" or "pending")return n.Drivers!=null||n.Dcf!=null||n.Price!=null?"Omit unavailable estimates":null;
+        if(job is not ("monitor" or "allocation" or "risk" or "audit" or "quarterly") && n.Sources.Length==0)return "Dated evidence required";
+        if(job=="returns" && (n.PriceDate is null || n.PriceDate>Day || n.Price is null or <=0 || n.Currency==null || n.Distributions==null ||
+            !DateOnly.TryParse(n.Unit,out var start) || start>n.PriceDate || n.Distributions.Any(x=>x.Key<start||x.Key>n.PriceDate||x.Value<0)))
+            return "Check distribution history";
+        if(job=="fundamentals" && (!Text(n.Capital,30)||!Text(n.Quality,30)||!Text(n.Catalyst)
+            ||n.Sources.Select(x=>x.Url.Split('#')[0]).Distinct().Count()<2 || !Regex.IsMatch(n.Finding+n.Capital,@"\d")))
+            return "Incomplete financial evidence, quality, capital, catalyst or two distinct sources";
+        if(job=="challenge" && n.Reviewer is not ("separate" or "self"))return "Indicate separate review or self critique";
+        if(job=="discovery" && n.Symbol!="BOOK" && n.Status is not ("shortlist" or "excluded"))return "Record screening outcome";
+        if(job!="valuation")return null;
+        if(n.Confidence is not ("low" or "medium" or "high") || !Text(n.Unit,2) ||
+            n.Currency==null || !Regex.IsMatch(n.Currency,"^[A-Z]{3}$")) return "Specify unit, currency and confidence";
+        if(n.Price!=null && (n.Price<=0||n.PriceDate==null||n.PriceDate>Day||n.PriceDate<Day.AddDays(-5))) return "Stale idea quote";
+        if(n.Method=="fund")return n.Constituents?.Count>0 && n.Finding.Contains('%')?null:"Need expense ratio and verified fund holdings";
+        if(n.Method is not ("earnings" or "sales" or "assets" or "cashflow" or "scenario" or "dcf") ||
+            n.Drivers is not {Length:3} d || n.Multipliers is not {Length:3} m ||
+            d.Concat(m).Any(x=>x<0||x>100000000) || !Text(n.Finding,75))return "Supply three nonnegative drivers and factors with reasoning";
+        var v=Values(n);
+        if(v[0]>=v[1] || v[1]>=v[2] || v[1]<=0)return "Cases must be ordered and distinct";
+        if(n.Method=="dcf" && (n.Dcf==null || !Valuation.Valid(n.Dcf) || Math.Abs(Valuation.Value(n.Dcf)-v[1])>0.05m))
+            return "DCF does not reconcile";
+        return null;
+    }
+    public static decimal[] Values(Note n)=>(n.Drivers??[]).Zip(n.Multipliers??[],(a,b)=>Math.Round(a*b,2)).ToArray();
+    public static async Task<object> Save(RoadmapDbContext db, Guid id, Submission b)
+    {
+        if(b==null||b.Day!=Day || !Identifier(b.Revision)||!Jobs.Contains(b.Job) || b.Items is not {Length:>0 and <=250} ||
+            b.Items.Any(x=>x==null)||b.Items.Select(x=>x.Symbol).Distinct().Count()!=b.Items.Length)
+            return new {error="Check day, job, revision and unique items"};
+        var book=await Book(db,id);
+        if(ResearchBook.Capture(book).Key!=b.SnapshotKey)return new {error="Stale holdings"};
+        foreach(var item in b.Items)
+        {
+            if(Validate(b.Job,item) is {} issue)return new {error=item.Symbol+" · "+issue};
+            var inst=book.Positions.FirstOrDefault(p=>p.Instrument.Symbol==item.Symbol)?.Instrument;
+            if(inst!=null && b.Job=="valuation" && item.Status is not ("pending" or "blocked")
+                && (inst.Currency!=item.Currency || (inst.Type.Equals("etf",StringComparison.OrdinalIgnoreCase)!=(item.Method=="fund"))))
+                return new {error=item.Symbol+" · check fund classification or quote currency"};
+        }
+        await using var tx=await db.Database.BeginTransactionAsync();
+        int created=0;
+        foreach(var item in b.Items.OrderBy(n=>n.Symbol))
+        {
+            var data=J(item);
+            int count=await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO research_work(book,job,symbol,day,revision,payload)
+                VALUES ({id},{b.Job},{item.Symbol},{b.Day},{b.Revision},CAST({data} AS jsonb))
+                ON CONFLICT DO NOTHING
+                """);
+            if(count==0 && !await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM research_work WHERE book={id} AND job={b.Job} AND day={b.Day}
+                AND symbol={item.Symbol} AND revision={b.Revision} AND payload=CAST({data} AS jsonb)
+                """).AnyAsync())return new {error="Conflicting revision for "+item.Symbol};
+            created+=count;
+        }
+        await tx.CommitAsync();
+        return new {b.Job,b.Revision,accepted=b.Items.Length,created};
+    }
 
     public static DateOnly Due(string job,DateOnly day)
     {
@@ -88,3 +217,4 @@
             b.Summary,b.Macro,b.Risk,warnings.ToArray(),calls.ToArray(),b.Sources));
     }
 }
+

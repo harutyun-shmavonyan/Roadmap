@@ -81,7 +81,7 @@ const assert=require('node:assert/strict');
  await switchTab('Journal');await research.getByText('UI fixture only').click();
  await research.getByText('Five-year discounted cash flow').waitFor();
  await page.setViewportSize({width:390,height:844});
- for(const t of ['Briefing','Holdings','Risk','Opportunities','Allocation','Journal','Performance']){
+ for(const t of ['Briefing','Recommendations','Valuations','Industry Radar','Coverage','Holdings','Risk','Opportunities','Allocation','Journal','Performance']){
    await switchTab(t);
    assert(await research.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Mobile overflow in '+t);
  }
@@ -90,3 +90,4 @@ const assert=require('node:assert/strict');
  assert.deepEqual(errors,[]);
  await browser.close();console.log('PASS newsletter layout by category, recap rendered and filtered, AI marks without article links, no overall ranking or exploration list, compass mark on exploration items, filter chips, ranking, Details feedback saved, read toggle, preferences and no horizontal overflow');
 })().catch(e=>{console.error(e);process.exit(1)});
+

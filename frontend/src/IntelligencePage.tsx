@@ -18,9 +18,11 @@ type Detail = {brief:{ id:string; portfolioId:string; published:string;
   snapshot:{holdings:{symbol:string; quantity:number; weight:number|null; currency:string; price:number|null; priceDate:string|null}[]};
   report:{day:string; headline:string; summary:string; macro:string; risk:string; warnings:string[]; calls:Idea[]; sources:Src[]};
 }; decisions:Decision[]};
-type Metrics = { pairs:{a:string;b:string;r:number;count:number}[]; candidates:number;
-  measured:{id:string;day:string;symbol:string;action:string;bench:string;first:string;last:string;days:number;stock:number;index:number;edge:number}[] };
-const tabs = ['Briefing','Holdings','Opportunities','Risk','Allocation','Journal','Performance'] as const;
+type ResearchItem={job:string;symbol:string;day:string;revision:string;note:{finding:string;risk:string;test:string;sources:Src[];reviewer?:string;method?:string;confidence?:string;capital?:string;quality?:string;catalyst?:string;status?:string;unit?:string;currency?:string;drivers?:number[];multipliers?:number[];constituents?:Record<string,number>}};
+type Desk={day:string;queue:{symbol:string;missing:string[];due:string;updated?:string;values:number[];method?:string;weight?:number}[];jobs:{job:string;day?:string;due:string;gaps:number;items:number}[];rows:ResearchItem[];latest?:{day:string}};
+type Metrics = {possible:number;funds:{symbol:string;covered:number}[];overlap:Record<string,number>;books:number;combined:{symbol:string;weight:number}[];actual:{realized:number;unrealized:number;dividends:number;fees:number;totalGain:number;xirr?:number};unscored:string[]; pairs:{a:string;b:string;r:number;count:number}[]; candidates:number;
+  measured:{id:string;day:string;symbol:string;action:string;bench:string;first:string;last:string;total:boolean;drawdown:number;confidence:string;days:number;stock:number;index:number;edge:number}[] };
+const tabs = ['Briefing','Recommendations','Holdings','Valuations','Opportunities','Industry Radar','Risk','Allocation','Coverage','Journal','Performance'] as const;
 type Tab = typeof tabs[number];
 const number = (v?:number|null) => v == null ? '—' : v.toLocaleString('en-US',{ maximumFractionDigits:2 });
 const pct = (v?:number|null) => v == null ? '—' : number(v)+'%';
@@ -115,7 +117,7 @@ function Risk({book,m}:{book:PortfolioDto;m?:Metrics}) {
       </div><small>Illustration using the current ledger. Cash, exchange rates and other sectors stay fixed. Missing quotes are excluded.</small>
     </section>
     <section className="ir-panel"><h3>Holdings moving together</h3>
-      <small>Local price returns for the largest 20 holdings, using 30–60 shared intervals in the last 120 days. Sorted by absolute correlation.</small>
+      <small>{m?.pairs.length??0} of {m?.possible??0} pairs. Local price returns for all holdings, using 30–60 shared intervals in the last 120 days. Sorted by absolute correlation.</small>
       {!m?<p>Loading correlations…</p>:!m.pairs.length?<p>Not enough matching price history yet.</p>:
         <div className="ir-pairs">{m.pairs.map(x=><div key={x.a+'/'+x.b}><b>{x.a} / {x.b}</b> <span>{x.r.toFixed(2)}</span><small>{x.count} intervals</small></div>)}</div>}
     </section>
@@ -125,7 +127,8 @@ function Risk({book,m}:{book:PortfolioDto;m?:Metrics}) {
 function Outcomes({m,events,open}:{m?:Metrics;events:Decision[];open:(id:string,s:string)=>void}) {
   const [days,change]=useState(30),[filter,set]=useState('all');
   if(!m)return <p>Loading comparisons…</p>;
-  const results=m.measured.filter(r=>r.days===days && (filter==='all' ||
+  const watched=m.measured.filter(r=>r.action==='watch'&&r.days===days);
+  const results=m.measured.filter(r=>r.action!=='watch'&&r.days===days && (filter==='all' ||
     events.find(d=>d.symbol===r.symbol && d.briefId===r.id)?.choice===filter));
   const hits=results.filter(r=>r.edge>0).length;
   return <section className="ir-panel">
@@ -135,11 +138,14 @@ function Outcomes({m,events,open}:{m?:Metrics;events:Decision[];open:(id:string,
     <div className="ir-grid"><div><small>Scored in selection</small><h2>{results.length}</h2></div>
       <div><small>Favorable calls</small><h2>{results.length?pct(100*hits/results.length):'—'}</h2></div>
       <div><small>Mean advantage</small><h2>{results.length?sign(results.reduce((sum,r)=>sum+r.edge,0)/results.length)+' pp':'—'}</h2></div></div>
-    {!results.length && <p>No matching outcomes yet. {m.candidates} directional calls are in the evaluation window.</p>}
+    {!results.length && <p>No matching outcomes yet. {m.candidates} calls including watch ideas are in the evaluation window.</p>}
     {results.map(r=><button key={r.id+r.symbol} className="ir-row" onClick={()=>open(r.id,r.symbol)}>
-      <strong>{r.symbol}</strong><span className={'ir-tag '+r.action}>{r.action}</span><span>{r.first} – {r.last} · {pct(r.stock)} vs {r.bench} {pct(r.index)}</span><b>{sign(r.edge)} pp</b>
+      <strong>{r.symbol}</strong><span className={'ir-tag '+r.action}>{r.action}</span><span>{r.first} – {r.last} · {pct(r.stock)} vs {r.bench} {pct(r.index)}<small>{r.total?'With distributions':'Price only'} · {r.confidence} · price drawdown {pct(r.drawdown)}</small></span><b>{sign(r.edge)} pp</b>
     </button>)}
-    <small>Up to 300 calls over 400 days. Each comparison starts at the first common close after publication. Both endpoints require same-currency prices within 7 days. Positive means the stock beat its benchmark for buy/add or lagged for trim/exit. Price returns exclude dividends, fees and taxes. Repeated calls can overlap. Decision filters use your latest recorded choices from the last 500 events.</small>
+    <small>400 days of calls. Each comparison starts at the first common close after publication. Both endpoints require same-currency prices within 7 days. Positive means the stock beat its benchmark for buy/add or lagged for trim/exit. Dividends are included as cash only when both series have verified coverage. Excludes fees and tax. Repeated calls can overlap. Decision filters use your latest recorded choices from the last 500 events.</small>
+    <h3>Watch outcomes · {watched.length}</h3><p>{watched.map(r=>r.symbol+' '+sign(r.edge)+' pp').join(' · ')||'No mature watch comparisons'}</p>
+    <small>Missing price series · {m.unscored.join(', ')||'None identified'}</small>
+    <h3>Actual ledger results</h3><p>Realized {number(m.actual.realized)} · Unrealized {number(m.actual.unrealized)} · Dividends {number(m.actual.dividends)} · Fees {number(m.actual.fees)} · Total gain {number(m.actual.totalGain)}</p>
     <a href="#/portfolio">View actual portfolio returns ↗</a>
   </section>;
 }
@@ -164,7 +170,20 @@ export function IntelligencePage() {
       <a href="#/portfolio">Open Portfolio →</a></section></div>:<Workspace key={id+tick} id={id}/>}
   </div>;
 }
+function Evidence({item:r}:{item:ResearchItem}){
+  const n=r.note;
+  return <details className="ir-panel ir-proof">
+    <summary><strong>{r.symbol==='BOOK'?r.job:r.symbol+' · '+r.job}</strong> <span>{n.status||n.method||n.reviewer||'reviewed'} · {r.day}</span></summary>
+    <p>{n.finding}</p>{n.quality&&<p>{n.quality}</p>}{n.capital&&<p>{n.capital}</p>}
+    {n.drivers?.length===3 && <div className="ir-grid">{n.drivers.map((d,i)=><div key={i}><small>{['Bear','Base','Bull'][i]} · {n.currency}</small><h3>{number(d*n.multipliers![i])}</h3><small>{d} × {n.multipliers![i]} · {n.unit}</small></div>)}</div>}
+    {n.constituents&&<p>{Object.entries(n.constituents).map(([k,v])=>k+' '+pct(v)).join(' · ')}</p>}
+    <p><b>Downside</b> · {n.risk}</p><p><b>Test</b> · {n.test}</p>
+    {n.catalyst&&<p>{n.catalyst}</p>}
+    <small>{r.revision} · {n.confidence?n.confidence+' confidence':'Evidence'}</small><Sources items={n.sources}/>
+  </details>
+}
 function Workspace({id}:{id:string}) {
+  const [desk,deskSet]=useState<Desk>(),[problem,deskFail]=useState('');
   const [tab,setTab]=useState<Tab>('Briefing'),[book,setBook]=useState<PortfolioDto>(),[history,setHistory]=useState<History>();
   const [data,setData]=useState<Detail>(),[metrics,setMetrics]=useState<Metrics>(),[metricError,warn]=useState('');
   const [focus,setFocus]=useState(''),[selected,select]=useState(''),[err,fail]=useState(''),[loading,setLoading]=useState(false);
@@ -174,7 +193,8 @@ function Workspace({id}:{id:string}) {
     Promise.all([api.getPortfolio(id),call<History>(id+'/')]).then(([p,h])=>{
       if(live){setBook(p);setHistory(h);setMore(h.history.length===50);select(h.history[0]?.id??'')}
     }).catch(()=>{if(live)fail('Could not load research. Refresh to retry.')});
-    call<Metrics>(id+'/metrics').then(m=>{if(live)setMetrics(m)}).catch(()=>{if(live)warn('Price comparisons unavailable. Refresh to retry.')});
+    call<Desk>(id+'/desk').then(d=>{if(live)deskSet(d)}).catch(()=>{if(live)deskFail('Research coverage unavailable. Refresh to retry.')});
+    call<Metrics>(id+'/analysis').then(m=>{if(live)setMetrics(m)}).catch(()=>{if(live)warn('Price comparisons unavailable. Refresh to retry.')});
     return ()=>{live=false};
   },[id]);
   useEffect(()=>{
@@ -207,15 +227,21 @@ function Workspace({id}:{id:string}) {
       <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>{c.change}</span>
       <small>{decision?.choice??c.priority+' priority'} ›</small></button>;
   }
+  const work=desk?.rows??[], queue=desk?.queue??[];
+  const complete=queue.filter(x=>!x.missing.length);
+  const eligible=queue.filter(x=>x.values.length===3 && !x.missing.includes('valuation'));
+  const proposals=calls.filter(x=>['buy','trim','exit','add'].includes(x.action));
+  const notes=(...jobs:string[])=>work.filter(x=>jobs.includes(x.job)).map(r=><Evidence key={r.job+r.symbol} item={r}/>);
   const pending=loading||!!selected&&!detail;
   return <>
     <nav className="ir-nav" aria-label="Investment research">{tabs.map(t=><button key={t} aria-current={tab===t?'page':undefined}
       onClick={()=>{setTab(t);setFocus('');select(latest??'')}}>{t}</button>)}</nav>
     <div className="ir-body">
+    {problem&&<p role="alert">{problem}</p>}
     {book.summary.unpriced.length>0&&<div className="ir-warn">Missing quotes for {book.summary.unpriced.join(', ')}. Weights only cover priced assets.</div>}
     {metricError && (tab==='Risk'||tab==='Performance') && <p role="alert">{metricError}</p>}
     {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>setFocus('')}>← Back to {tab.toLowerCase()}</button>
-      <Dossier key={selected+focus} idea={idea} data={detail} save={saved}/></>:<>
+      <Dossier key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Briefing'&&<>
       {historical&&<div className="ir-warn">Archived report · {report?.day} <button onClick={()=>open(latest)}>Return to latest</button></div>}
       {report&&!historical&&(changed||report.day!==ymd())&&<div className="ir-warn">{changed?'Your holdings have changed since publication.':'This report is from '+report.day+'.'} Review the current ledger before acting.</div>}
@@ -228,6 +254,9 @@ function Workspace({id}:{id:string}) {
         <aside>{report?<><small>High priority</small><strong>{calls.filter(c=>c.priority==='high').length}</strong><span>{snapshot.length} holdings · {ideas.length} new ideas</span></>:
           <><small>Priced investments</small><strong>{number(book.summary.marketValue)}</strong><span>{coverage} holdings · {book.summary.pricesAsOf??'Awaiting prices'}</span></>}</aside>
       </section>
+      {desk&&!historical&&<section className="ir-panel"><div className="ir-spread"><h3>Research coverage · {complete.length} / {queue.length}</h3><button onClick={()=>setTab('Coverage')}>Inspect gaps →</button></div>
+      <small>{eligible.length} company models · {queue.filter(q=>q.method==='fund'&&!q.missing.includes('valuation')).length} fund assessments · {proposals.length} trade proposals</small>
+      <div className="ir-meter"><i style={{width:(100*complete.length/Math.max(1,queue.length))+'%'}}/></div></section>}
       {report?<>{report.warnings.map((w,i)=><div key={i} className="ir-warn">{w}</div>)}
         <section className="ir-panel"><h3>Decisions and watch points</h3>{calls.length?calls.map(row):<p>No actionable developments.</p>}</section>
         <div className="ir-grid"><section className="ir-panel"><h3>Market context</h3><p>{report.macro}</p></section>
@@ -237,6 +266,33 @@ function Workspace({id}:{id:string}) {
           <section className="ir-panel"><h3>Sector exposure</h3><Bars list={book.allocation.bySector.slice(0,5)}/><button onClick={()=>setTab('Risk')}>Stress test →</button></section></div>}
     </>}
 
+    {tab==='Recommendations'&&<section className="ir-panel">
+      <h3>Proposed changes · {proposals.length}</h3>
+      {proposals.length?proposals.map(row):<p>No trade proposals. Check unresolved research before drawing conclusions.</p>}
+      <h3>Needs attention</h3>{calls.filter(x=>x.action==='review').map(row)}
+      <h3>Maintain</h3>{calls.filter(x=>x.action==='hold').map(row)}
+    </section>}
+    {tab==='Coverage'&&desk&&<>
+       <section className="ir-panel"><div className="ir-spread"><h3>Current research · {complete.length} / {queue.length}</h3><small>Next review in Yerevan time</small></div>
+       <div className="ir-meter"><i style={{width:(100*complete.length/Math.max(1,queue.length))+'%'}}/></div>
+       <small>Fundamentals, valuation or fund assessment, and skeptical review. Overdue work returns to the queue. Open a symbol for evidence.</small>
+       {queue.map(q=><details className="ir-queue" key={q.symbol}><summary><strong>{q.symbol}</strong><span>{q.missing.length?'Due · '+q.missing.join(', '):'Current · '+q.method}</span><small>{q.due}</small></summary>
+       <small>Last activity · {q.updated||'None'} · {pct(q.weight)} of invested assets</small>
+       {work.filter(r=>r.symbol===q.symbol).map(r=><Evidence item={r} key={r.job}/>)}</details>)}
+       </section>
+       <section className="ir-panel"><h3>Research jobs</h3><small>Last submission, open gaps and next check. A submission can be partial.</small>
+       <div className="ir-grid">{desk.jobs.map(x=><div key={x.job}><strong>{x.job}</strong><small>{x.day||'Pending'} · {x.items} records</small><b>{x.gaps?x.gaps+' gaps':x.due<=desk.day?'Due':'Next '+x.due}</b></div>)}<div><strong>committee</strong><small>{desk.latest?.day||'Pending'}</small></div></div></section>
+       {notes('news','monitor','risk','audit','allocation','quarterly')}
+    </>}
+    {tab==='Valuations'&&<>
+       <section className="ir-panel"><h3>Per-share scenarios · {eligible.length} current holding models</h3>
+       <small>Expand a model for the drivers, assumptions and source dates. Ranges are sensitivities. Funds use exposure analysis. An unresolved case has no price target.</small></section>
+       {notes('valuation')}
+    </>}
+    {tab==='Industry Radar'&&<>
+       <section className="ir-panel"><h3>Structural changes and market screening</h3><small>Markets covered, supply constraints, second-order effects and exclusions. Expand to inspect the case.</small></section>
+       {notes('industry','discovery','news')}
+    </>}
     {tab==='Holdings'&&<section className="ir-panel"><div className="ir-spread"><h3>Current holdings</h3><a href="#/portfolio">Portfolio ledger ↗</a></div>
       <small>Latest available quotes · Weight in invested assets · Research from {report?.day??'no published report yet'}</small>
       {!coverage&&<p>No open positions.</p>}
@@ -251,13 +307,15 @@ function Workspace({id}:{id:string}) {
       <small>Companies outside the portfolio at publication. Open an idea to inspect the evidence and downside.</small>
       {ideas.length?ideas.map(row):<p>{report?'No new candidate passed this review.':'Awaiting a published review.'}</p>}
     </section>}
-    {tab==='Risk'&&<>{report&&<section className="ir-panel"><h3>Research view · {report.day}</h3><p>{report.risk}</p></section>}<Risk book={book} m={metrics}/></>}
+    {tab==='Risk'&&<>{report&&<section className="ir-panel"><h3>Research view · {report.day}</h3><p>{report.risk}</p></section>}<Risk book={book} m={metrics}/>{metrics&&<section className="ir-panel"><h3>Known fund overlap</h3><small>Partial constituent coverage · {metrics.funds.map(f=>f.symbol+" "+pct(f.covered)).join(" · ")||"Pending"}</small><p>{Object.entries(metrics.overlap).map(([k,v])=>k+" +"+number(v)+" pp").join(" · ")||"No verified overlaps yet"}</p></section>}{notes("risk")}</>}
     {tab==='Allocation'&&<section className="ir-panel"><h3>Capital allocation</h3>
       <p>Current weights exclude cash. Targets are proposals from the latest report. A dash means no target was supplied.</p>
       {changed&&<div className="ir-warn">The portfolio changed after publication. Target comparisons are hidden.</div>}
       <div className="ir-grid"><div><small>Invested</small><h2>{number(book.summary.marketValue)} {book.baseCurrency}</h2></div>
       <div><small>Cash</small><h2>{book.summary.cash==null?'Untracked':number(book.summary.cash)+' '+book.baseCurrency}</h2></div></div>
       <Bars list={book.allocation.byHolding}/>
+      {metrics&&<><h3>Combined invested exposure · {metrics.books} same-currency accounts</h3><small>Priced positions only. Excludes cash.</small><p>{metrics.combined.map(x=>x.symbol+' '+pct(x.weight)).join(' · ')}</p></>}
+      {notes('allocation')}
       {calls.map(c=><button key={c.symbol} className="ir-row" onClick={()=>setFocus(c.symbol)}>
         <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>{c.funding||c.change}</span>
         <b>{changed?'—':pct(snapshot.find(x=>x.symbol===c.symbol)?.weight??(ideas.includes(c)?0:null))+' → '+pct(c.targetPct)}</b></button>)}
@@ -274,8 +332,9 @@ function Workspace({id}:{id:string}) {
         {history.events.map(d=><button key={d.id} className="ir-log" onClick={()=>open(d.briefId,d.symbol)}>
           <small>{time(d.created)}</small><b>{d.symbol} · {d.choice} ›</b><span>{d.note}</span></button>)}
       </section></div>}
-    {tab==='Performance'&&<Outcomes m={metrics} events={history.events} open={open}/>}
+    {tab==='Performance'&&<><Outcomes m={metrics} events={history.events} open={open}/>{notes('audit')}</>}
     </>}
     </div>
   </>;
 }
+
