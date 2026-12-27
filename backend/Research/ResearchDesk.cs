@@ -133,6 +133,15 @@ public static class Desk
         int gap=job switch {"risk" or "audit"=>7,"allocation"=>31,"quarterly"=>92,"industry"=>4,
             "fundamentals"=>90,"valuation" or "challenge"=>30,_=>1};
         if(job=="industry") gap=day.DayOfWeek==DayOfWeek.Wednesday?3:4;
+        if(job=="allocation")return new DateOnly(day.Year,day.Month,1).AddMonths(1);
+        if(job=="quarterly")return new DateOnly(day.Year,((day.Month-1)/3)*3+1,1).AddMonths(3);
+        if(job is "risk" or "audit" or "industry"){
+            gap=1;
+            while(!(job switch{
+                "risk"=>day.AddDays(gap).DayOfWeek==DayOfWeek.Saturday,
+                "audit"=>day.AddDays(gap).DayOfWeek==DayOfWeek.Sunday,
+                _=>day.AddDays(gap).DayOfWeek is DayOfWeek.Wednesday or DayOfWeek.Saturday}))gap++;
+        }
         return day.AddDays(gap);
     }
     public static string[] Missing(string sym,Written[] rows)
@@ -143,7 +152,7 @@ public static class Desk
         foreach(var job in Research)
         {
             var r=rows.FirstOrDefault(x=>x.Symbol==sym&&x.Job==job);
-            if(r==null || r.Note.Status is "blocked" or "pending" || Due(job,r.Day)<=Day || r.Stamp<alert)gaps.Add(job);
+            if(r==null || r.Note.Status is "blocked" or "pending" || Due(job,r.Day)<=Day || r.Stamp<alert || (job=="fundamentals" && r.Note.Sources.All(c=>c.Date<Day.AddDays(-180))))gaps.Add(job);
         }
         return gaps.ToArray();
     }
@@ -161,11 +170,12 @@ public static class Desk
                 missing, due, updated=list.Select(x=>(DateOnly?)x.Day).Max(),method=model?.Method,
                 values=model==null||model.Status is "blocked" or "pending"?Array.Empty<decimal>():Values(model)};
         }).OrderByDescending(x=>x.missing.Length>0).ThenBy(x=>x.due).ThenByDescending(x=>x.Weight).ToArray();
-        var jobs=Jobs.Select(job=>{
+        var jobs=Jobs.Where(j=>j!="returns").Select(job=>{
             var day=rows.Where(r=>r.Job==job).Select(r=>(DateOnly?)r.Day).Max();
             var items=rows.Where(r=>r.Job==job&&r.Day==day).ToList();
             var gaps=Research.Contains(job)?queue.Count(x=>x.missing.Contains(job)):items.Count(x=>x.Note.Status is "blocked" or "pending");
-            return new {job,day,due=day==null?Day:Due(job,day.Value),gaps,items=items.Count};
+            
+            return new {job,day,due=day==null||gaps>0?Day:Research.Contains(job)&&queue.Length>0?rows.Where(r=>r.Job==job&&queue.Any(q=>q.symbol==r.Symbol)).Select(r=>Due(job,r.Day)).DefaultIfEmpty(Day).Min():Due(job,day.Value),gaps,items=items.Count};
         }).ToArray();
         var latest=await db.InvestmentBriefs.AsNoTracking().Where(x=>x.PortfolioId==id&&x.RunKey.StartsWith("desk-"))
             .OrderByDescending(x=>x.Published).Select(x=>new{x.Id,x.Day,x.Published,x.RunKey}).FirstOrDefaultAsync();
@@ -174,13 +184,13 @@ public static class Desk
     }
     public static async Task<object> Decide(RoadmapDbContext db,Guid id,Resolution b)
     {
-        if(b.Day!=Day||!Identifier(b.Revision)||b.Decisions==null||b.Warnings==null||b.Sources is not {Length:>0}||
+        if(b==null||b.Day!=Day||!Identifier(b.Revision)||b.Decisions==null||b.Decisions.Any(d=>d==null||!Ticker(d.Symbol))||b.Warnings==null||b.Sources is not {Length:>0}||
             b.Sources.Any(s=>!Valid(s))) return new {error="Check revision, date and sources"};
         var book=await Book(db,id);
         var rows=await Read(db,id);
         var calls=new List<Viewpoint>();
         var warnings=b.Warnings.ToList();
-        var due=Jobs.Where(j=>j!="returns"&&!Research.Contains(j)).Where(j=>!rows.Any(r=>r.Job==j&&r.Symbol=="BOOK" &&
+        var due=Jobs.Where(j=>j!="returns"&&!Research.Contains(j)).Where(j=>!rows.Where(r=>r.Job==j&&r.Symbol=="BOOK").Take(1).Any(r=>
             r.Note.Status is not ("blocked" or "pending") && Due(j,r.Day)>Day)).ToArray();
         if(due.Length>0)warnings.Add("Missing or overdue work • "+string.Join(", ",due));
         foreach(var d in b.Decisions)
@@ -196,6 +206,7 @@ public static class Desk
             bool trade=d.Action is "buy" or "add" or "trim" or "exit";
             if(!Text(d.Reason)||!Text(d.Horizon,3)||!Text(d.Funding,8))return new {error=symbol+" · explain decision, horizon and funding"};
             if(gaps.Length>0 && d.Action is not ("review" or "watch"))return new {error=symbol+" · missing "+string.Join(", ",gaps)};
+            if(d.Action=="hold" && (h?.Instrument.LastPrice==null||!DateOnly.TryParse(h.Instrument.LastPriceDate,out var quoted)||quoted<Day.AddDays(-5)))return new {error=symbol+" · review stale prices"};
             if(trade && (due.Intersect(new[]{"news","monitor","risk","allocation"}).Any()||k?.Reviewer!="separate"||
                 v?.Confidence=="low"||v?.Method=="fund"||!Text(d.Funding,40)||!Text(d.Reason,70)))
                 return new {error=symbol+" · pending risk work, confidence, independent review or funding"};

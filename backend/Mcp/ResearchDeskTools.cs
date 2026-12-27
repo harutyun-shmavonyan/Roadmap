@@ -8,7 +8,7 @@ using Roadmap.Api.Research;
 namespace Roadmap.Api.Mcp;
 
 [McpServerToolType]
-public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices)
+public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices, MarketDataSettings settings)
 {
     [McpServerTool(Name="get_desk_contract"),Description("Read the private research workflow and typed JSON examples. Replace every placeholder with independently checked evidence.")]
     public string Contract() => Desk.J(new {
@@ -40,10 +40,11 @@ public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices)
         try{return Desk.J(await Desk.Decide(db,portfolio_id,JsonSerializer.Deserialize<Resolution>(review_json,ResearchBook.Json)!));}
         catch(JsonException ex){return Desk.J(new{error=ex.Message});}
     }
-    [McpServerTool(Name="get_market_candidates"),Description("Screen the latest US grouped closes relative to roughly 28 days ago. Price screen only. Include specific symbols as comma-separated tickers. No storage or orders.")]
+    [McpServerTool(Name="get_market_candidates"),Description("Screen the latest US grouped closes relative to roughly 28 days ago. Without Polygon, screen public SEC year-over-year filings for growth and margin inflections or label local-only coverage. Include specific symbols as comma-separated tickers. No storage or orders.")]
     public async Task<string> Screen(string symbols="",int limit=12)
     {
         using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(70));
+        if(!settings.HasPolygon) return await CompanyScreen.Run(db,settings,symbols,Math.Clamp(limit,1,50),timer.Token);
         async Task<(DateOnly,Dictionary<string,decimal>)> Last(DateOnly date)
         {
             for(var i=0;i<7;i++,date=date.AddDays(-1))
