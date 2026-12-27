@@ -1173,6 +1173,47 @@ namespace Roadmap.Api.Migrations
                     b.ToTable("instrument_splits", (string)null);
                 });
 
+            modelBuilder.Entity("Roadmap.Api.Entities.InvestmentBrief", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Headline")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("PortfolioId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("Published")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Report")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("RunKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PortfolioId", "Published");
+
+                    b.HasIndex("PortfolioId", "RunKey")
+                        .IsUnique();
+
+                    b.ToTable("investment_briefs", (string)null);
+                });
+
             modelBuilder.Entity("Roadmap.Api.Entities.JobPosting", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2226,6 +2267,37 @@ namespace Roadmap.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("relax_days", (string)null);
+                });
+
+            modelBuilder.Entity("Roadmap.Api.Entities.ResearchDecision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BriefId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Choice")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("Created")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Symbol")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BriefId", "Symbol", "Created");
+
+                    b.ToTable("research_decisions", (string)null);
                 });
 
             modelBuilder.Entity("Roadmap.Api.Entities.RoadmapDefinition", b =>
@@ -3454,6 +3526,15 @@ namespace Roadmap.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Roadmap.Api.Entities.InvestmentBrief", b =>
+                {
+                    b.HasOne("Roadmap.Api.Entities.Portfolio", null)
+                        .WithMany()
+                        .HasForeignKey("PortfolioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Roadmap.Api.Entities.JobPosting", b =>
                 {
                     b.HasOne("Roadmap.Api.Entities.JobRun", "Run")
@@ -3598,6 +3679,15 @@ namespace Roadmap.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Roadmap");
+                });
+
+            modelBuilder.Entity("Roadmap.Api.Entities.ResearchDecision", b =>
+                {
+                    b.HasOne("Roadmap.Api.Entities.InvestmentBrief", null)
+                        .WithMany()
+                        .HasForeignKey("BriefId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Roadmap.Api.Entities.RoadmapNode", b =>
