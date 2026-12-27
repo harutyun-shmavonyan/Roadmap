@@ -77,6 +77,9 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
     public DbSet<ReadingFeedback> ReadingFeedback => Set<ReadingFeedback>();
     public DbSet<ReadingSettings> ReadingSettings => Set<ReadingSettings>();
 
+    public DbSet<InvestmentBrief> InvestmentBriefs => Set<InvestmentBrief>();
+    public DbSet<ResearchDecision> ResearchDecisions => Set<ResearchDecision>();
+
     // Portfolio tab (Investing/): the ledger and the market data it is read against.
     public DbSet<Portfolio> Portfolios => Set<Portfolio>();
     public DbSet<Instrument> Instruments => Set<Instrument>();
@@ -88,6 +91,22 @@ public class RoadmapDbContext(DbContextOptions<RoadmapDbContext> options) : DbCo
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<InvestmentBrief>(e =>
+        {
+            e.ToTable("investment_briefs");
+            e.HasOne<Portfolio>().WithMany().HasForeignKey(x => x.PortfolioId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.PortfolioId, x.RunKey }).IsUnique();
+            e.HasIndex(x => new { x.PortfolioId, x.Published });
+            e.Property(x => x.Report).HasColumnType("jsonb");
+            e.Property(x => x.Snapshot).HasColumnType("jsonb");
+        });
+        modelBuilder.Entity<ResearchDecision>(e =>
+        {
+            e.ToTable("research_decisions");
+            e.HasOne<InvestmentBrief>().WithMany().HasForeignKey(x => x.BriefId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.BriefId, x.Symbol, x.Created });
+        });
+
         // ─── Portfolio tab ───
         // Money and share counts are numeric(20,8): a cent, a fractional share and a 0.00001 quote
         // all fit, and nothing is ever a float.
