@@ -72,7 +72,7 @@ const assert=require('node:assert/strict');
  await switchTab('Valuations');
  await research.getByText('Latest model inputs').waitFor();
  await switchTab('Allocation');
- await research.getByLabel('New money').fill('42');
+ await research.getByLabel('New money',{exact:true}).fill('42');
  await research.getByText('Cash alternative · 42 before interest').waitFor();
  await switchTab('Opportunities');
  await research.locator('.ir-row').filter({hasText:'EXAMPLE'}).click();
