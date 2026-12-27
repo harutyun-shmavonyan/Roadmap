@@ -21,6 +21,7 @@ import { EnglishPage } from './EnglishPage';
 import { NutritionPage } from './NutritionPage';
 import { CoursesPage } from './CoursesPage';
 import { ExperiencesPage } from './ExperiencesPage';
+import { IntelligencePage } from './IntelligencePage';
 import { PortfolioPage } from './PortfolioPage';
 
 /* ─── Navigation model ───
@@ -29,11 +30,11 @@ import { PortfolioPage } from './PortfolioPage';
    #/r/{roadmapId}/{page} for scoped, #/{page} for global, #/roadmaps for the picker. */
 
 type ScopedPage = 'schedule' | 'weekplan' | 'roadmap' | 'tasks' | 'performance' | 'habits';
-type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'portfolio' | 'experiences' | 'security';
+type GlobalPage = 'reading' | 'articles' | 'courses' | 'newsletter' | 'english' | 'notes' | 'notesv2' | 'nutrition' | 'jobs' | 'signals' | 'portfolio' | 'intelligence' | 'experiences' | 'security';
 type PageId = ScopedPage | GlobalPage;
 
 const SCOPED_PAGES: ScopedPage[] = ['schedule', 'weekplan', 'roadmap', 'tasks', 'performance', 'habits'];
-const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'portfolio', 'experiences', 'security'];
+const GLOBAL_PAGES: GlobalPage[] = ['reading', 'articles', 'courses', 'newsletter', 'english', 'notes', 'notesv2', 'nutrition', 'jobs', 'signals', 'portfolio', 'intelligence', 'experiences', 'security'];
 
 const isScoped = (id: PageId): id is ScopedPage => (SCOPED_PAGES as string[]).includes(id);
 
@@ -68,6 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'jobs', label: 'Jobs' },
       { id: 'signals', label: 'Signals' },
       { id: 'portfolio', label: 'Portfolio' },
+      { id: 'intelligence', label: 'Intelligence' },
       { id: 'experiences', label: 'Experiences' },
     ],
   },
@@ -317,6 +319,7 @@ function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleThem
         case 'reading': return <ReadingPage />;
         case 'jobs': return <JobsPage />;
         case 'signals': return <SignalsPage />;
+        case 'intelligence': return <IntelligencePage />;
         case 'portfolio': return <PortfolioPage />;
         case 'english': return <EnglishPage />;
         case 'nutrition': return <NutritionPage />;
