@@ -13,13 +13,18 @@ public static class ResearchEndpoints
         group.MapGet("/", async (Guid portfolio, RoadmapDbContext db, int skip = 0) =>
         {
             if (!await db.Portfolios.AnyAsync(p => p.Id == portfolio)) return Results.NotFound();
-            var history = await db.InvestmentBriefs.AsNoTracking().Where(x => x.PortfolioId == portfolio)
+            var active = await db.InvestmentBriefs.AnyAsync(b=>b.PortfolioId==portfolio&&b.RunKey.StartsWith("desk-"));
+            var history = await db.InvestmentBriefs.AsNoTracking().Where(x => x.PortfolioId == portfolio && (!active || x.RunKey.StartsWith("desk-")))
                 .OrderByDescending(x => x.Published).ThenBy(x => x.Id).Skip(Math.Max(0,skip)).Take(50)
                 .Select(x => new { x.Id, x.Published, x.Day, x.Headline }).ToListAsync();
             var events = await (from d in db.ResearchDecisions.AsNoTracking() join b in db.InvestmentBriefs on d.BriefId equals b.Id
                 where b.PortfolioId == portfolio orderby d.Created descending select d).Take(500).ToListAsync();
             return Results.Ok(new { history, events });
         });
+        group.MapGet("/desk", async (Guid portfolio,RoadmapDbContext db) =>
+            Results.Ok(await Desk.State(db,portfolio)));
+        group.MapGet("/analysis", async (Guid portfolio,RoadmapDbContext db) =>
+            Results.Ok(await BookAnalysis.Calculate(db,portfolio)));
         group.MapGet("/metrics", async (Guid portfolio, RoadmapDbContext db) =>
             Results.Ok(await ResearchMetrics.Calculate(db, portfolio)));
         group.MapGet("/{id:guid}", async (Guid portfolio, Guid id, RoadmapDbContext db) =>
@@ -42,3 +47,4 @@ public static class ResearchEndpoints
         });
     }
 }
+
