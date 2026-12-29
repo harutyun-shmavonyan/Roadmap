@@ -100,7 +100,7 @@ const assert=require('node:assert/strict');
    await switchTab(t);
    assert(await research.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'Mobile overflow in '+t);
  }
- await switchTab('Portfolio'); await expand('Risk and exposure'); await research.getByText('Stress test').waitFor();
+ await switchTab('Portfolio'); await expand('Risk and exposure'); await research.getByText('Stress test',{exact:true}).waitFor();
  console.log('PASS investment dashboard navigation, model sensitivity, journal and mobile widths');
  assert.deepEqual(errors,[]);
  await browser.close();console.log('PASS newsletter layout by category, recap rendered and filtered, AI marks without article links, no overall ranking or exploration list, compass mark on exploration items, filter chips, ranking, Details feedback saved, read toggle, preferences and no horizontal overflow');
