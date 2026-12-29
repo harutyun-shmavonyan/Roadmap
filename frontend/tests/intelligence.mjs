@@ -22,12 +22,16 @@ const desk = {day,snapshotKey:'s',jobs:[{job:'news',day,due:'2099-01-01',gaps:0,
 const history = ['latest','archive'].map((id,i)=>({id,day:i?past:day,headline:id,published:day}));
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 try {
-  for (const width of [390,1280]) {
-    const page=await browser.newPage({viewport:{width,height:850}});
-    page.setDefaultTimeout(4000);
+  for (const width of [428,1280]) {
+    const page=await browser.newPage({viewport:{width,height:926},colorScheme:width===428?'dark':'light',timezoneId:'America/Los_Angeles'});
+    page.setDefaultTimeout(9000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     let mode='current';
+    const onlyWatch=Array.from({length:7},(_,i)=>({...calls[6],symbol:'WATCH'+i,
+      change:'Review the next earnings release and confirm whether operating margins and free cash flow have improved.',
+      entry:i<2?{...calls[6].entry,low:90.1}:null}));
+    const expiration=new Date(Date.parse(day+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00:00+04:00';
     await page.route('**/*',route=>{
       const {origin,pathname}=new URL(route.request().url());
       if(origin!=='http://local.test')return route.abort();
@@ -44,7 +48,7 @@ try {
       const id=pathname.split('/').pop();
       if(['archive','latest'].includes(id))return route.fulfill({json:{brief:{id,published:day,
         snapshot:{holdings,key:mode==='changed'?'old':'s'},
-        report:{headline:id,summary:'Portfolio summary',macro:'Macro update',risk:'Exposure review',day:id==='archive'||mode==='late'?past:day,warnings:[],sources:[],calls}},decisions:[]}});
+        report:{headline:id,summary:'Portfolio summary',macro:'Macro update',risk:'Exposure review',day:id==='archive'||mode==='late'?past:day,warnings:[],sources:[],calls:mode==='watchOnly'?[...calls.slice(1,-1),...onlyWatch]:calls}},decisions:[]}});
       return route.abort();
     });
     const root=page.locator('.ir-root');
@@ -76,6 +80,8 @@ try {
     await tab('Opportunities'); await show('New ideas · 2'); await expand('Industry radar'); await show('Structural changes and market screening');
     await expand('Compare valuations'); await show('Latest model inputs'); await layout();
     await qty(/2 shares/);
+    await show('Buy · 1');await show('Watch · 1');
+    await first.getByText('Buy range',{exact:true}).waitFor();
     await first.click(); await show('Entry and position size'); await show('Valuation · USD per share');
     await show('Estimated loss at bear value · 60 USD · Direct weight after purchase 14.67%');
     await root.getByText('← Back to Opportunities').click();
@@ -108,6 +114,26 @@ try {
       if(mode==='empty')await show('Awaiting a published review.');
       else {await show('Previous ideas · 2');await root.getByRole('status').waitFor();}
     }
+    mode='watchOnly';
+    await page.reload();await show('Watch · 7');await tab('Opportunities');
+    await show('Buy · 0');await show('Watch · 7');await layout();
+    const visibleRows=root.locator('button.ir-row:visible');
+    assert.equal(await visibleRows.count(),7);
+    assert.equal(await visibleRows.getByText('Watch range',{exact:true}).count(),7);
+    assert.equal(await visibleRows.getByText('90.10–110.00 USD',{exact:true}).count(),2);
+    assert.equal(await visibleRows.getByText('No range set',{exact:true}).count(),5);
+    assert.equal(await visibleRows.getByText('Expires · Yerevan',{exact:true}).count(),7);
+    assert.deepEqual(await visibleRows.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime)),Array(7).fill(expiration));
+    assert.equal(await root.locator('.ir-budget').count(),0);
+    await visibleRows.nth(2).click();await show('Watch conditions');await show('No range set');await show('Expires · Yerevan');
+    await root.getByText('← Back to Opportunities').click();
+    await visibleRows.first().click();await show('Watch only · no purchase proposed');
+    assert.equal(await root.getByText(/Maximum entry/).count(),0);
+    await root.getByText('← Back to Opportunities').click();
+    await page.clock.setFixedTime(new Date(expiration));
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await show('Previous ideas · 7');await expand('View previous ideas');
+    assert.equal(await visibleRows.getByText('Expired · Yerevan',{exact:true}).count(),7);
     mode='release';
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await show('Reload app');

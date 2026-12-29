@@ -36,17 +36,36 @@ export function Budget({book,count,limits,update}:{book:PortfolioDto;count:numbe
   </section>;
 }
 
-export function EntryReadout({entry,size,currency,full=false}:{entry?:EntryBand|null;size:Size;currency?:string;full?:boolean}) {
+const rangePrice=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
+const expiryDay=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+
+type EntryProps={
+  entry?:EntryBand|null; size:Size; currency?:string; watch:boolean;
+  reportDay:string; today:string; full?:boolean;
+};
+export function EntryReadout({entry,size,currency,watch,reportDay,today,full=false}:EntryProps) {
   const {shares,cost,loss,weight,quote,date}=size;
+  // validThrough includes the entire Yerevan day. The report also expires for ideas without a price band.
+  const through=entry?.validThrough??reportDay;
+  const nextDay=new Date(through+'T00:00:00Z');
+  nextDay.setUTCDate(nextDay.getUTCDate()+1);
   return <span className="ir-entry">
-    {entry&&<span><b>{fmt(entry.low)}–{fmt(entry.high)} {currency}</b> · through {entry.validThrough} (Yerevan)</span>}
-    <span>{size.status}{shares!=null&&<> · <b>{shares} {shares===1?'share':'shares'}</b> · {fmt(cost!)} {currency}</>}</span>
+    <span className="ir-entry-fields">
+      <span><small>{watch?'Watch range':'Buy range'}</small>
+        {entry?<b>{rangePrice.format(entry.low)}–{rangePrice.format(entry.high)} {currency}</b>:<strong>No range set</strong>}
+      </span>
+      <span><small>{through<today?'Expired':'Expires'} · Yerevan</small>
+        <time dateTime={nextDay.toISOString().slice(0,10)+'T00:00:00+04:00'}>{expiryDay.format(nextDay)} · 00:00</time>
+      </span>
+    </span>
+    {(!watch||full)&&<span>{size.status}{shares!=null&&<> · <b>{shares} {shares===1?'share':'shares'}</b> · {fmt(cost!)} {currency}</>}</span>}
     {full&&entry&&<>
-      <span>Maximum entry · {fmt(entry.high)} {currency}{quote!=null&&<> · Reference {fmt(quote)} on {date}</>}</span>
+      {watch?<span>If the price reaches this range, reassess the investment. A purchase requires a separate Buy recommendation.</span>:
+        <span>Maximum entry · {fmt(entry.high)} {currency}{quote!=null&&<> · Reference {fmt(quote)} on {date}</>}</span>}
       {shares!=null&&<span>Estimated loss at bear value · {fmt(loss!)} {currency}
         {weight!=null&&<> · Direct weight after purchase {fmt(Math.round(weight*100)/100)}%</>}</span>}
       <span>{entry.rationale}</span>
-      <span>Check the current price before acting. Below the range, reassess the thesis. Above it, wait.</span>
+      {!watch&&<span>Check the current price before acting. Below the range, reassess the thesis. Above it, wait.</span>}
     </>}
   </span>;
 }

@@ -66,7 +66,7 @@ function DcfLab({model,price,currency}:{model:Dcf;price?:number|null;currency:st
     <small>Changing assumptions here leaves the original report intact.</small>
   </section>;
 }
-function Dossier({idea:c,data,save,size}:{size:Size;idea:Idea;data:Detail;save:(d:Decision)=>void}) {
+function Dossier({idea:c,data,save,size,today}:{today:string;size:Size;idea:Idea;data:Detail;save:(d:Decision)=>void}) {
   const h=data.brief.snapshot.holdings.find(x=>x.symbol===c.symbol);
   const ref=h?.price??c.referencePrice, v=c.value;
   const [choice,choose]=useState(''),[note,write]=useState(''),[busy,setBusy]=useState(false),[err,error]=useState('');
@@ -81,15 +81,15 @@ function Dossier({idea:c,data,save,size}:{size:Size;idea:Idea;data:Detail;save:(
   }
   return <article className="ir-stack">
     <div className="ir-spread"><h2>{c.symbol} <span className={'ir-tag '+c.action}>{c.action}</span></h2><small>{c.horizon} · {data.brief.report.day}</small></div>
+    {(c.action==='buy'||c.action==='add'||c.action==='watch')&&<section className="ir-panel">
+      <h3>{c.action==='watch'?'Watch conditions':'Entry and position size'}</h3>
+      <EntryReadout watch={c.action==='watch'} reportDay={data.brief.report.day} today={today} entry={c.entry} size={size} currency={v?.currency} full/>
+      {!c.entry&&<small>This report gives no entry price. Bear, base and bull values describe possible outcomes.</small>}
+      <p><b>Reassess if</b> · {c.invalidation}</p>
+    </section>}
     <div className="ir-grid">{[['What changed',c.change],['Investment thesis',c.thesis],['Financial position',c.fundamentals],['Market expectations',c.expectations],
       ['Strongest objection',c.bearCase],['What would invalidate it',c.invalidation],['Next catalyst',c.catalyst],['Funding and alternatives',c.funding]]
       .map(([title,body])=>body?<section className="ir-panel" key={title}><h3>{title}</h3><p>{body}</p></section>:null)}</div>
-    {(c.action==='buy'||c.action==='add'||c.entry)&&<section className="ir-panel">
-      <h3>{c.action==='watch'?'Conditional entry':'Entry and position size'}</h3>
-      <EntryReadout entry={c.entry} size={size} currency={v?.currency} full/>
-      {!c.entry&&<small>The original report did not include an entry plan. Valuation scenarios alone cannot determine a purchase price.</small>}
-      <p><b>Reassess if</b> · {c.invalidation}</p>
-    </section>}
     {v && <section className="ir-panel"><h3>Valuation · {v.currency} per share</h3>
       <div className="ir-grid">{[['Reference',ref],['Bear',v.bear],['Base',v.base],['Bull',v.bull]].map(([t,n])=>
         <div key={t}><small>{t}</small><h2>{number(n as number)}</h2>{t==='Reference'?<small>{h?.priceDate??c.priceDate}</small>:ref?<small>{sign(((n as number)/ref-1)*100)}%</small>:null}</div>)}</div>
@@ -274,7 +274,9 @@ function Workspace({id}:{id:string}) {
   );
   const order:Record<string,number>={high:0,normal:1,low:2};
   const calls=[...(report?.calls??[])].sort((a,b)=>order[a.priority]-order[b.priority]);
-  const ideas=calls.filter(c=>!snapshot.some(h=>h.symbol===c.symbol));
+  const buys=calls.filter(c=>c.action==='buy');
+  const watches=calls.filter(c=>c.action==='watch');
+  const ideas=[...buys,...watches];
   const idea=calls.find(c=>c.symbol===focus);
   function navigate(t:Tab){setTab(t);setFocus('');select(latest??'')}
   function open(reportId:string,symbol=''){select(reportId);setFocus(symbol);setTab('Today')}
@@ -297,8 +299,11 @@ function Workspace({id}:{id:string}) {
   function row(c:Idea){
     const decision=detail?.decisions.find(d=>d.symbol===c.symbol);
     return <button key={c.symbol} className="ir-row" onClick={()=>setFocus(c.symbol)}>
-      <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>{c.change}
-        {(c.action==='buy'||c.action==='add'||c.entry)&&<EntryReadout entry={c.entry} size={plan(c)} currency={c.value?.currency}/>}
+      <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>
+        {report&&(c.action==='buy'||c.action==='add'||c.action==='watch')&&
+          <EntryReadout watch={c.action==='watch'} reportDay={report.day} today={today}
+            entry={c.entry} size={plan(c)} currency={c.value?.currency}/>}
+        {c.change}
       </span>
       <small>{decision?.choice??c.priority+' priority'} ›</small></button>;
   }
@@ -308,7 +313,6 @@ function Workspace({id}:{id:string}) {
   const proposals=calls.filter(x=>['buy','trim','exit','add'].includes(x.action));
   const notes=(...jobs:string[])=>work.filter(x=>jobs.includes(x.job)).map(r=><Evidence key={r.job+r.symbol} item={r}/>);
   const attention=calls.filter(c=>c.action==='review');
-  const watches=calls.filter(c=>c.action==='watch');
   const holds=calls.filter(c=>c.action==='hold');
   const due=desk?.jobs.filter(x=>x.due<=today||!x.day||x.gaps>0)??[];
   const stale=!!report&&report.day!==today;
@@ -365,7 +369,7 @@ function Workspace({id}:{id:string}) {
       </div>}
     {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>setFocus('')}>← Back to {historical?'report':tab}</button>
       {(idea.action==='buy'||idea.action==='add')&&controls}
-      <Dossier size={plan(idea)} key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
+      <Dossier today={today} size={plan(idea)} key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Today'&&<>
       <section className="ir-hero">
         <div><small>{report?'Research brief  /  '+report.day:'Portfolio overview  /  '+book.baseCurrency}</small>
@@ -429,7 +433,11 @@ function Workspace({id}:{id:string}) {
       {ideas.some(c=>c.action==='buy')&&controls}
       <section className="ir-panel">
         <h3>{outdated?'Previous ideas':'New ideas'} · {ideas.length}</h3>
-        <small>{report&&<>Published {report.day} · {outdated?'Inactive':'Expires at midnight'} (Yerevan). </>}Each report replaces this list. Older ideas stay in Track Record.</small>
+        {report&&!outdated&&ideas.length>0&&<div className="ir-idea-summary">
+          <strong>Buy · {buys.length}</strong><strong>Watch · {watches.length}</strong>
+          {!!watches.length&&<small>{!buys.length&&'No buys recommended today. '}A watch range tells you when to reassess. It doesn’t automatically become a Buy.</small>}
+        </div>}
+        {report&&<small>Published {report.day} · Earlier reports are in Track Record.</small>}
         {ideas.length?(outdated?<details className="ir-proof"><summary><strong>View previous ideas</strong></summary>{ideas.map(row)}</details>:ideas.map(row)):<p>{report?'No new candidate passed this review.':'Awaiting a published review.'}</p>}
       </section>
       {valuations}
