@@ -81,3 +81,15 @@
 .ir-proof[open]>summary::before,.ir-queue[open]>summary::before{content:'−'}
 .ir-proof[open]>*+*,.ir-queue[open]>*+*{margin-top:12px}
 @media(min-width:1100px){.ir-nav{flex-wrap:wrap;gap:0}}
+
+.ir-root .ir-health {padding:10px 16px;background:var(--bg-secondary)}
+.ir-health summary b {color:var(--ir-warn);font-size:12px}
+.ir-health summary {align-items:center;gap:6px 10px}
+.ir-root .ir-proof>.ir-panel {background:var(--bg-primary)}
+.ir-root .ir-panel .ir-proof:not(.ir-panel) {padding-top:10px;border-top:1px solid var(--border-subtle)}
+@media(max-width:480px){
+  .ir-nav {display:grid;grid-template-columns:auto auto auto auto;gap:0;padding:0 4px}
+  .ir-nav button {padding:12px 2px 9px;font-size:clamp(11px,3.25vw,13px);white-space:nowrap}
+  .ir-health summary b {width:100%;padding-left:18px}
+  .ir-root .ir-panel .ir-panel {padding:12px}
+}
