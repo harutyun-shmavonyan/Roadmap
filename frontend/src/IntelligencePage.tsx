@@ -8,7 +8,7 @@ import { Budget, EntryReadout, ReleaseNotice, useBudget } from './EntryControls'
 type Src = { title:string; url:string; date:string };
 type Dcf = { cashPerShare:number; growth:number; terminal:number; discount:number };
 type Idea = {
-  entry?:EntryBand|null;
+  entry?:EntryBand|null; closeWhen?:string|null; closeOn?:string|null;
   symbol:string; action:string; priority:string; change:string; thesis:string; bearCase:string;
   invalidation:string; catalyst:string; horizon:string; sources:Src[]; fundamentals?:string;
   expectations?:string; funding?:string; targetPct?:number; currency?:string; referencePrice?:number;
@@ -17,9 +17,9 @@ type Idea = {
 type Decision = {id:string; briefId:string; symbol:string; choice:string; note:string; created:string};
 type Entry = {id:string; day:string; headline:string; published:string};
 type History = {history:Entry[]; events:Decision[]};
-type Detail = {brief:{ id:string; portfolioId:string; published:string;
+type Detail = {continuing?:{briefId:string;day:string;call:Idea}[];brief:{ id:string; portfolioId:string; published:string;
   snapshot:{key?:string;holdings:{symbol:string; quantity:number; weight:number|null; currency:string; price:number|null; priceDate:string|null}[]};
-  report:{day:string; headline:string; summary:string; macro:string; risk:string; warnings:string[]; calls:Idea[]; sources:Src[]};
+  report:{day:string; headline:string; summary:string; macro:string; risk:string; warnings:string[]; calls:Idea[]; closedIdeas?:{symbol:string;reason:string;sources:Src[]}[]|null; sources:Src[]};
 }; decisions:Decision[]};
 type ResearchItem={job:string;symbol:string;day:string;revision:string;note:{finding:string;risk:string;test:string;sources:Src[];reviewer?:string;method?:string;confidence?:string;capital?:string;quality?:string;catalyst?:string;status?:string;unit?:string;currency?:string;drivers?:number[];multipliers?:number[];constituents?:Record<string,number>}};
 type Desk={ideaGaps?:{symbol:string;missing:string[];status:string}[];snapshotKey?:string;day:string;queue:{symbol:string;missing:string[];due:string;updated?:string;values:number[];method?:string;weight?:number}[];jobs:{job:string;day?:string;due:string;gaps:number;items:number}[];rows:ResearchItem[];latest?:{day:string;id?:string}};
@@ -83,7 +83,7 @@ function Dossier({idea:c,data,save,size,today}:{today:string;size:Size;idea:Idea
     <div className="ir-spread"><h2>{c.symbol} <span className={'ir-tag '+c.action}>{c.action}</span></h2><small>{c.horizon} · {data.brief.report.day}</small></div>
     {(c.action==='buy'||c.action==='add'||c.action==='watch')&&<section className="ir-panel">
       <h3>{c.action==='watch'?'Watch conditions':'Entry and position size'}</h3>
-      <EntryReadout watch={c.action==='watch'} reportDay={data.brief.report.day} today={today} entry={c.entry} size={size} currency={v?.currency} full/>
+      <EntryReadout watch={c.action==='watch'} reportDay={data.brief.report.day} today={today} closeOn={c.closeOn} closeWhen={c.closeWhen} entry={c.entry} size={size} currency={v?.currency} full/>
       {!c.entry&&<small>This report gives no entry price. Bear, base and bull values describe possible outcomes.</small>}
       <p><b>Reassess if</b> · {c.invalidation}</p>
     </section>}
@@ -241,6 +241,7 @@ function Workspace({id}:{id:string}) {
   const [desk,deskSet]=useState<Desk>(),[problem,deskFail]=useState('');
   const [tab,setTab]=useState<Tab>('Today'),[book,setBook]=useState<PortfolioDto>(),[history,setHistory]=useState<History>();
   const [data,setData]=useState<Detail>(),[metrics,setMetrics]=useState<Metrics>(),[metricError,warn]=useState('');
+  const [fromHistory,setFromHistory]=useState(false);
   const [focus,setFocus]=useState(''),[selected,select]=useState(''),[err,fail]=useState(''),[loading,setLoading]=useState(false);
   const [more,setMore]=useState(false),[paging,setPaging]=useState(false);
   useEffect(()=>{
@@ -265,7 +266,7 @@ function Workspace({id}:{id:string}) {
   if(!book||!history)return <div className="ir-body">Loading research…</div>;
   const latest=history.history[0]?.id, detail=data?.brief.id===selected?data:undefined;
   const report=detail?.brief.report, snapshot=detail?.brief.snapshot.holdings??[];
-  const historical=!!selected && selected!==latest;
+  const historical=fromHistory||!!selected && selected!==latest;
   const coverage=book.positions.length;
   const changed=!!report&&(
     (!!desk?.snapshotKey && detail?.brief.snapshot.key!==desk.snapshotKey) ||
@@ -273,13 +274,17 @@ function Workspace({id}:{id:string}) {
     snapshot.some(h=>!book.positions.some(p=>p.instrument.symbol===h.symbol&&p.quantity===h.quantity))
   );
   const order:Record<string,number>={high:0,normal:1,low:2};
-  const calls=[...(report?.calls??[])].sort((a,b)=>order[a.priority]-order[b.priority]);
+  const held=new Set(book.positions.map(p=>p.instrument.symbol));
+  const visible=(c:Idea)=>historical||!['buy','watch'].includes(c.action)||
+    (!held.has(c.symbol)&&(!c.closeOn||c.closeOn>today));
+  const calls=[...(report?.calls??[])].filter(visible).sort((a,b)=>order[a.priority]-order[b.priority]);
   const buys=calls.filter(c=>c.action==='buy');
   const watches=calls.filter(c=>c.action==='watch');
-  const ideas=[...buys,...watches];
+  const continuing=historical?[]:(detail?.continuing??[]).filter(i=>visible(i.call)&&!calls.some(c=>c.symbol===i.call.symbol));
+  const ideas=[...buys,...watches,...continuing.map(i=>i.call)];
   const idea=calls.find(c=>c.symbol===focus);
-  function navigate(t:Tab){setTab(t);setFocus('');select(latest??'')}
-  function open(reportId:string,symbol=''){select(reportId);setFocus(symbol);setTab('Today')}
+  function navigate(t:Tab){setFromHistory(false);setTab(t);setFocus('');select(latest??'')}
+  function open(reportId:string,symbol=''){setFromHistory(true);select(reportId);setFocus(symbol);setTab('Today')}
   function saved(d:Decision){
     setData(old=>old?.brief.id===d.briefId?{...old,decisions:[d,...old.decisions]}:old);
     setHistory(old=>old&&{...old,events:[d,...old.events]});
@@ -287,7 +292,7 @@ function Workspace({id}:{id:string}) {
   const purchases=calls.filter(c=>c.action==='buy'||c.action==='add');
   function plan(c:Idea) {
     const gap=c.action==='buy'?desk?.ideaGaps?.find(q=>q.symbol===c.symbol):desk?.queue.find(q=>q.symbol===c.symbol);
-    const blocked=historical?'Archived · no current size':stale?'Expired · await a fresh report':changed?'Portfolio changed · reassess':
+    const blocked=historical?'Archived · no current size':stale?'Sizing paused · refresh research':changed?'Portfolio changed · reassess':
       !desk||desk.day!==today?'Refresh research coverage':
       desk.latest?.id&&desk.latest.id!==selected?'New report available · refresh':
       c.action==='watch'?'Watch only · no purchase proposed':
@@ -297,12 +302,16 @@ function Workspace({id}:{id:string}) {
     return sizeEntry(c,{book:book!,limits:budget.limits,count:purchases.length,today,blocked});
   }
   function row(c:Idea){
-    const decision=detail?.decisions.find(d=>d.symbol===c.symbol);
-    return <button key={c.symbol} className="ir-row" onClick={()=>setFocus(c.symbol)}>
-      <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>
+    const source=continuing.find(i=>i.call===c);
+    const decision=(source?history?.events:detail?.decisions)?.find(d=>d.symbol===c.symbol&&d.briefId===(source?.briefId??selected));
+    const paused=c.action==='buy'&&(source||outdated)&&!historical;
+    const label=paused?'review':c.action;
+    return <button key={c.symbol} className="ir-row" onClick={()=>{if(source)select(source.briefId);setFocus(c.symbol)}}>
+      <strong>{c.symbol}</strong><span className={'ir-tag '+label}>{label}</span><span>
         {report&&(c.action==='buy'||c.action==='add'||c.action==='watch')&&
-          <EntryReadout watch={c.action==='watch'} reportDay={report.day} today={today}
-            entry={c.entry} size={plan(c)} currency={c.value?.currency}/>}
+          <EntryReadout watch={c.action==='watch'} reportDay={source?.day??report.day} today={today}
+            trigger={c.action==='add'?undefined:c.invalidation} closeOn={c.closeOn} closeWhen={c.closeWhen}
+            entry={c.entry} size={paused?{status:'Previous Buy · fresh review required'}:plan(c)} currency={c.value?.currency}/>}
         {c.change}
       </span>
       <small>{decision?.choice??c.priority+' priority'} ›</small></button>;
@@ -317,6 +326,9 @@ function Workspace({id}:{id:string}) {
   const due=desk?.jobs.filter(x=>x.due<=today||!x.day||x.gaps>0)??[];
   const stale=!!report&&report.day!==today;
   const outdated=stale||changed||historical;
+  const currentBuyCount=outdated?0:buys.length;
+  const watchCount=ideas.filter(c=>c.action==='watch').length;
+  const needsReview=ideas.length-currentBuyCount-watchCount;
   const pending=loading||!!selected&&!detail;
   const controls=!outdated && purchases.some(c=>c.entry) &&
     <Budget book={book} count={purchases.length} {...budget}/>;
@@ -365,9 +377,9 @@ function Workspace({id}:{id:string}) {
       tab!=='Track Record'&&outdated&&<div className="ir-warn" role="status">
         {stale&&<>Last report · {report?.day}. Refresh to check for today’s report (Yerevan). </>}
         {changed&&<>Your portfolio changed after publication. </>}
-        Treat these calls as historical until a fresh review is published.
+        {tab==='Opportunities'?'Open ideas stay visible. Share counts need a fresh review.':'Treat these calls as historical until a fresh review is published.'}
       </div>}
-    {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>setFocus('')}>← Back to {historical?'report':tab}</button>
+    {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>historical&&tab==='Opportunities'?navigate(tab):setFocus('')}>← Back to {historical&&tab!=='Opportunities'?'report':tab}</button>
       {(idea.action==='buy'||idea.action==='add')&&controls}
       <Dossier today={today} size={plan(idea)} key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Today'&&<>
@@ -381,6 +393,8 @@ function Workspace({id}:{id:string}) {
           <><small>Priced investments</small><strong>{number(book.summary.marketValue)}</strong><span>{coverage} holdings · {book.summary.pricesAsOf??'Awaiting prices'}</span></>}</aside>
       </section>
       {report?<>{report.warnings.map((w,i)=><div key={i} className="ir-warn">{w.replace('See Coverage','See Research coverage').replace(/^1 holdings need /,"1 holding needs ")}</div>)}
+        {!!report.closedIdeas?.length&&<section className="ir-panel"><h3>Closed opportunities</h3>
+          {report.closedIdeas.map(c=><div key={c.symbol}><p><strong>{c.symbol}</strong> · {c.reason}</p><Sources items={c.sources}/></div>)}</section>}
         {controls}
         {outdated&&!historical&&<small>Previous report · All entry plans are inactive.</small>}
         <section className="ir-panel">
@@ -430,15 +444,16 @@ function Workspace({id}:{id:string}) {
     </details>
     </>}
     {tab==='Opportunities'&&<>
-      {ideas.some(c=>c.action==='buy')&&controls}
+      {currentBuyCount>0&&controls}
       <section className="ir-panel">
-        <h3>{outdated?'Previous ideas':'New ideas'} · {ideas.length}</h3>
-        {report&&!outdated&&ideas.length>0&&<div className="ir-idea-summary">
-          <strong>Buy · {buys.length}</strong><strong>Watch · {watches.length}</strong>
-          {!!watches.length&&<small>{!buys.length&&'No buys recommended today. '}A watch range tells you when to reassess. It doesn’t automatically become a Buy.</small>}
+        <h3>Open ideas · {ideas.length}</h3>
+        {report&&ideas.length>0&&<div className="ir-idea-summary">
+          <strong>Buy · {currentBuyCount}</strong><strong>Watch · {watchCount}</strong>
+          {needsReview>0&&<strong>Review · {needsReview}</strong>}
+          {watchCount>0&&<small>{!currentBuyCount&&'No active buys. '}A watch range is a reason to reassess. It never triggers a purchase.</small>}
         </div>}
-        {report&&<small>Published {report.day} · Earlier reports are in Track Record.</small>}
-        {ideas.length?(outdated?<details className="ir-proof"><summary><strong>View previous ideas</strong></summary>{ideas.map(row)}</details>:ideas.map(row)):<p>{report?'No new candidate passed this review.':'Awaiting a published review.'}</p>}
+        {report&&<small>Ideas stay open until a review confirms the thesis has failed, a stated deadline passes or you own the stock. A new call updates the card.</small>}
+        {ideas.length?ideas.map(row):<p>{report?'No open ideas.':'Awaiting a published review.'}</p>}
       </section>
       {valuations}
       <details className="ir-panel ir-proof"><summary><strong>Industry radar</strong><span>Industry research, screening and news</span></summary>

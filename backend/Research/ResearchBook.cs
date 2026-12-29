@@ -13,18 +13,21 @@ public record Citation(string Title, string Url, DateOnly Date);
 public record Scenarios(string Currency, decimal Bear, decimal Base, decimal Bull, string Method);
 public record EquityModel(decimal CashPerShare, decimal Growth, decimal Discount, decimal Terminal);
 // The price band is an analyst judgment in the same currency as the scenarios.
-// The daily call expires at the end of the report day, independently of thesis horizon.
-public record EntryBand(decimal Low, decimal High, string Rationale, DateOnly ValidThrough);
+// ValidThrough is retained for reading legacy reports. Only an explicit CloseOn ends a card by date.
+public record EntryBand(decimal Low, decimal High, string Rationale, DateOnly? ValidThrough = null);
+public record ClosedIdea(string Symbol, string Reason, Citation[] Sources);
+public record IdeaRef(Guid BriefId, DateOnly Day, string Symbol, string Action, string CloseWhen, DateOnly? CloseOn);
 public record Viewpoint(string Symbol, string Action, string Priority, string Change, string Thesis,
     string BearCase, string Invalidation, string Catalyst, string Horizon, Citation[] Sources,
     string? Fundamentals = null, string? Expectations = null, string? Funding = null, decimal? TargetPct = null,
     Scenarios? Value = null, EquityModel? Dcf = null, decimal? ReferencePrice = null,
-    DateOnly? PriceDate = null, string? Currency = null, EntryBand? Entry = null);
+    DateOnly? PriceDate = null, string? Currency = null, EntryBand? Entry = null,
+    string? CloseWhen = null, DateOnly? CloseOn = null);
 public record BriefInput(string RunKey, string SnapshotKey, DateOnly Day, string Headline, string Summary,
-    string Macro, string Risk, string[] Warnings, Viewpoint[] Calls, Citation[] Sources);
+    string Macro, string Risk, string[] Warnings, Viewpoint[] Calls, Citation[] Sources, ClosedIdea[]? ClosedIdeas = null);
 public record Feedback(string Choice, string? Note);
 public record Holding(string Symbol, decimal Quantity, decimal? Weight, string Currency, decimal? Price, string? PriceDate);
-public record Snapshot(string Key, string Currency, string? Benchmark, decimal? Cash, Holding[] Holdings);
+public record Snapshot(string Key, string Currency, string? Benchmark, decimal? Cash, Holding[] Holdings, IdeaRef[]? Continuing = null);
 
 public static class ResearchBook
 {
@@ -46,6 +49,30 @@ public static class ResearchBook
     }
     public static object Detail(InvestmentBrief b) => new { b.Id, b.Published, b.PortfolioId,
         report = Parse(b.Report), snapshot = JsonSerializer.Deserialize<Snapshot>(b.Snapshot, Json) };
+    // Keep only references on the new snapshot. Historical calls remain in their original
+    // report and never become fresh recommendations or new observations in performance metrics.
+    public static IdeaRef[] OpenIdeas(InvestmentBrief brief, DateOnly day)
+    {
+        var report = Parse(brief.Report);
+        var prior = JsonSerializer.Deserialize<Snapshot>(brief.Snapshot, Json)?.Continuing ?? [];
+        return report.Calls.Where(c => c.Action is "watch" or "buy")
+            .Select(c => new IdeaRef(brief.Id, report.Day, c.Symbol, c.Action, c.CloseWhen ?? c.Invalidation, c.CloseOn))
+            .Concat(prior).Where(i => i.CloseOn == null || i.CloseOn > day).DistinctBy(i => i.Symbol).ToArray();
+    }
+
+    public static (IdeaRef[] Continuing, string? Error) Carry(IdeaRef[] open, BriefInput next)
+    {
+        var replaced = next.Calls.Select(c => c.Symbol).ToHashSet();
+        foreach (var close in next.ClosedIdeas ?? [])
+        {
+            if (close == null || !open.Any(i => i.Symbol == close.Symbol) || !replaced.Add(close.Symbol) ||
+                (close.Reason?.Trim().Length ?? 0) is < 16 or > 2000 ||
+                close.Sources is not { Length: > 0 } || Bad(close.Sources, next.Day))
+                return ([], "Close only an open idea, once, with a specific reason and dated sources. Omit it from current calls.");
+        }
+        return (open.Where(i => !replaced.Contains(i.Symbol) && (i.CloseOn == null || i.CloseOn > next.Day)).ToArray(), null);
+    }
+
     static bool Blank(string? s) => string.IsNullOrWhiteSpace(s);
     static bool Bad(Citation[]? sources, DateOnly day) => sources == null || sources.Length > 20 ||
         sources.Any(s => s == null || Blank(s.Title) || s.Date == default || s.Date > day ||
@@ -53,13 +80,16 @@ public static class ResearchBook
 
     public static string? CheckEntry(Viewpoint c, Holding? holding, DateOnly day)
     {
+        if ((c.CloseOn != null || c.CloseWhen != null) && (c.Action is not ("buy" or "watch") ||
+            c.CloseOn <= day || c.CloseWhen != null && c.CloseWhen.Trim().Length is < 16 or > 1000))
+            return $"{c.Symbol}: only opportunities take a specific closeWhen condition or future closeOn date.";
         bool proposed = c.Action is "buy" or "add";
         if (c.Entry is not {} band)
             return proposed ? $"{c.Symbol}: supply an evidence-based entry range, or use watch/review." : null;
         if ((!proposed && c.Action != "watch") || c.Value is not {} v || band.Low <= 0 ||
             band.Low >= band.High || band.High >= v.Base || band.High <= v.Bear ||
             decimal.Round(band.Low, 4) != band.Low || decimal.Round(band.High, 4) != band.High ||
-            band.ValidThrough != day || (band.Rationale?.Trim().Length ?? 0) is < 40 or > 2000)
+            (band.ValidThrough != null && band.ValidThrough != day) || (band.Rationale?.Trim().Length ?? 0) is < 40 or > 2000)
             return $"{c.Symbol}: check entry prices, valuation, rationale and report day.";
         var quote = holding?.Price ?? c.ReferencePrice;
         if (proposed && (quote == null || quote < band.Low || quote > band.High))
@@ -146,6 +176,14 @@ public static class ResearchBook
         if (p == null) return new { error = "Unknown portfolio." };
         var snap = Capture(await PortfolioLogic.OverviewAsync(db, p));
         if (Check(b, snap) is {} problem) return new { error = problem };
+        // Committee reports and standalone reports have separate publication histories.
+        var desk = b.RunKey.StartsWith("desk-", StringComparison.Ordinal);
+        var previous = await db.InvestmentBriefs.AsNoTracking().Where(x => x.PortfolioId == id &&
+                x.RunKey.StartsWith("desk-") == desk)
+            .OrderByDescending(x => x.Published).ThenBy(x => x.Id).FirstOrDefaultAsync();
+        var (continuing, error) = Carry(previous == null ? [] : OpenIdeas(previous, b.Day), b);
+        if (error != null) return new { error };
+        snap = snap with { Continuing = continuing };
         var row = new InvestmentBrief { PortfolioId = id, Day = b.Day, RunKey = b.RunKey, Headline = b.Headline,
             Report = data, Snapshot = JsonSerializer.Serialize(snap, Json) };
         db.InvestmentBriefs.Add(row);

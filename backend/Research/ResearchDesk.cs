@@ -14,9 +14,10 @@ public record Note(string Symbol,string Finding,string Risk,string Test,Citation
     Dictionary<string,decimal>? Constituents=null,string? Reviewer=null,EquityModel? Dcf=null,
     Dictionary<DateOnly,decimal>? Distributions=null);
 public record Submission(string SnapshotKey,DateOnly Day,string Job,string Revision,Note[] Items);
-public record Verdict(string Symbol,string Action,string Priority,string Reason,string Funding,string Horizon,EntryBand? Entry=null);
+public record Verdict(string Symbol,string Action,string Priority,string Reason,string Funding,string Horizon,EntryBand? Entry=null,
+    string? CloseWhen=null,DateOnly? CloseOn=null);
 public record Resolution(string SnapshotKey,DateOnly Day,string Revision,string Headline,string Summary,
-    string Macro,string Risk,string[] Warnings,Citation[] Sources,Verdict[] Decisions);
+    string Macro,string Risk,string[] Warnings,Citation[] Sources,Verdict[] Decisions,ClosedIdea[]? ClosedIdeas=null);
 public record Written(string Job,string Symbol,DateOnly Day,DateTime Stamp,string Revision,Note Note);
 public sealed class WorkRecord
 {
@@ -179,20 +180,24 @@ public static class Desk
         }).ToArray();
         var last=await db.InvestmentBriefs.AsNoTracking().Where(x=>x.PortfolioId==id&&x.RunKey.StartsWith("desk-"))
             .OrderByDescending(x=>x.Published).ThenBy(x=>x.Id)
-            .Select(x=>new{x.Id,x.Day,x.Published,x.RunKey,x.Report}).FirstOrDefaultAsync();
+            .FirstOrDefaultAsync();
         var latest=last==null?null:new { last.Id,last.Day,last.Published,last.RunKey };
+        var openIdeas=last==null ? Array.Empty<IdeaRef>() : ResearchBook.OpenIdeas(last,Day)
+            .Where(i=>!b.Positions.Any(p=>p.Instrument.Symbol==i.Symbol)).ToArray();
         // Only current external purchases need the extra check. Excluded candidates can number in the thousands.
         var buys=last?.Day==Day ? ResearchBook.Parse(last.Report).Calls
             .Where(c=>c.Action=="buy").Select(c=>c.Symbol).ToHashSet() : new HashSet<string>();
         var ideaGaps=rows.Where(r=>r.Job=="discovery" && buys.Contains(r.Symbol))
             .Select(r=>new { r.Symbol, missing=Missing(r.Symbol,rows), r.Note.Status }).ToArray();
-        return new {day=Day,snapshotKey=ResearchBook.Capture(b).Key,queue,jobs,latest,ideaGaps,
+        return new {day=Day,snapshotKey=ResearchBook.Capture(b).Key,queue,jobs,latest,ideaGaps,openIdeas,
             rows=rows.DistinctBy(r=>(r.Job,r.Symbol)).Where(r=>filter==null || filter==r.Job || filter==r.Symbol).ToArray()};
     }
     public static async Task<object> Decide(RoadmapDbContext db,Guid id,Resolution b)
     {
         if(b==null||b.Day!=Day||!Identifier(b.Revision)||b.Decisions==null||b.Decisions.Any(d=>d==null||!Ticker(d.Symbol))||b.Warnings==null||b.Sources is not {Length:>0}||
             b.Sources.Any(s=>!Valid(s))) return new {error="Check revision, date and sources"};
+        if(b.ClosedIdeas?.Any(i=>i==null || i.Sources is not {Length:>0} || i.Sources.Any(c=>!Valid(c)))==true)
+            return new {error="Supply dated, verified sources for every closure"};
         var book=await Book(db,id);
         var rows=await Read(db,id);
         var calls=new List<Viewpoint>();
@@ -227,12 +232,12 @@ public static class Desk
                 k?.Finding??anchor?.Risk??"Insufficient verified evidence.",k?.Test??anchor?.Test??"Reassess after verified results.",
                 anchor?.Catalyst??v?.Test??"Next financial disclosure",d.Horizon,sources,
                 f==null?null:f.Finding+"\n"+f.Capital,v?.Test,d.Funding,null,value,value==null?null:v?.Dcf,
-                h==null?v?.Price:null,h==null?v?.PriceDate:null,h==null?v?.Currency:null,d.Entry));
+                h==null?v?.Price:null,h==null?v?.PriceDate:null,h==null?v?.Currency:null,d.Entry,d.CloseWhen,d.CloseOn));
         }
         var open=book.Positions.Count(x=>Missing(x.Instrument.Symbol,rows).Length>0);
         if(open>0)warnings.Add($"Holdings needing further work · {open}. See Coverage for the missing steps.");
         return await ResearchBook.Publish(db,id,J(new BriefInput($"desk-{Day:yyyy-MM-dd}-{b.Revision}",b.SnapshotKey,Day,b.Headline,
-            b.Summary,b.Macro,b.Risk,warnings.ToArray(),calls.ToArray(),b.Sources)));
+            b.Summary,b.Macro,b.Risk,warnings.ToArray(),calls.ToArray(),b.Sources,b.ClosedIdeas)));
     }
 }
 

@@ -30,8 +30,10 @@ try {
     let mode='current';
     const onlyWatch=Array.from({length:7},(_,i)=>({...calls[6],symbol:'WATCH'+i,
       change:'Review the next earnings release and confirm whether operating margins and free cash flow have improved.',
+      closeWhen:i===0?'Revenue falls for two quarters.':null,
       entry:i<2?{...calls[6].entry,low:90.1}:null}));
     const expiration=new Date(Date.parse(day+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00:00+04:00';
+    const continuing=[calls[0],calls[6]].map(call=>({briefId:'archive',day:past,call}));
     await page.route('**/*',route=>{
       const {origin,pathname}=new URL(route.request().url());
       if(origin!=='http://local.test')return route.abort();
@@ -46,9 +48,9 @@ try {
       }[pathname];
       if(json)return route.fulfill({json});
       const id=pathname.split('/').pop();
-      if(['archive','latest'].includes(id))return route.fulfill({json:{brief:{id,published:day,
+      if(['archive','latest'].includes(id))return route.fulfill({json:{continuing:mode==='carry'&&id==='latest'?continuing:[],brief:{id,published:day,
         snapshot:{holdings,key:mode==='changed'?'old':'s'},
-        report:{headline:id,summary:'Portfolio summary',macro:'Macro update',risk:'Exposure review',day:id==='archive'||mode==='late'?past:day,warnings:[],sources:[],calls:mode==='watchOnly'?[...calls.slice(1,-1),...onlyWatch]:calls}},decisions:[]}});
+        report:{headline:id,summary:'Portfolio summary',macro:'Macro update',risk:'Exposure review',day:id==='archive'||mode==='late'?past:day,warnings:[],sources:[],calls:mode==='carry'&&id==='latest'?calls.slice(1,-1):mode==='watchOnly'?[...calls.slice(1,-1),...onlyWatch]:calls}},decisions:[]}});
       return route.abort();
     });
     const root=page.locator('.ir-root');
@@ -77,7 +79,7 @@ try {
     await layout(); await expand('Research coverage'); await show('Research jobs'); await expand('Research coverage');
     await tab('Portfolio'); await show('Current holdings'); await expand('Risk and exposure'); await show('Stress test');
     await expand('Allocation'); await show('Capital allocation'); await expand('Compare valuations'); await show('Latest model inputs'); await layout();
-    await tab('Opportunities'); await show('New ideas · 2'); await expand('Industry radar'); await show('Structural changes and market screening');
+    await tab('Opportunities'); await show('Open ideas · 2'); await expand('Industry radar'); await show('Structural changes and market screening');
     await expand('Compare valuations'); await show('Latest model inputs'); await layout();
     await qty(/2 shares/);
     await show('Buy · 1');await show('Watch · 1');
@@ -112,8 +114,16 @@ try {
     for(mode of ['late','changed','empty']){
       await page.reload();await root.locator('.ir-hero').waitFor(); await tab('Opportunities');
       if(mode==='empty')await show('Awaiting a published review.');
-      else {await show('Previous ideas · 2');await root.getByRole('status').waitFor();}
+      else {await show('Open ideas · 2');await show('Buy · 0');await show('Review · 1');await root.getByRole('status').waitFor();}
     }
+    mode='carry';
+    await page.reload();await show('Proposed changes · 3');await tab('Opportunities');
+    await show('Open ideas · 2');await show('Buy · 0');await show('Watch · 1');await show('Review · 1');
+    await show('Previous Buy · fresh review required');
+    assert.equal(await root.locator('.ir-budget').count(),0);
+    await root.locator('button.ir-row:visible').filter({hasText:'TEST6'}).click();
+    await show('Archived report · '+past);await show('Watch conditions');
+    await root.getByText('← Back to Opportunities').click();await show('Open ideas · 2');
     mode='watchOnly';
     await page.reload();await show('Watch · 7');await tab('Opportunities');
     await show('Buy · 0');await show('Watch · 7');await layout();
@@ -122,18 +132,30 @@ try {
     assert.equal(await visibleRows.getByText('Watch range',{exact:true}).count(),7);
     assert.equal(await visibleRows.getByText('90.10–110.00 USD',{exact:true}).count(),2);
     assert.equal(await visibleRows.getByText('No range set',{exact:true}).count(),5);
-    assert.equal(await visibleRows.getByText('Expires · Yerevan',{exact:true}).count(),7);
-    assert.deepEqual(await visibleRows.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime)),Array(7).fill(expiration));
+    assert.equal(await visibleRows.getByText('Last reviewed',{exact:true}).count(),7);
+    assert.deepEqual(await visibleRows.locator('time').evaluateAll(nodes=>nodes.map(n=>n.dateTime)),Array(7).fill(day));
+    await show('Close if confirmed');
     assert.equal(await root.locator('.ir-budget').count(),0);
-    await visibleRows.nth(2).click();await show('Watch conditions');await show('No range set');await show('Expires · Yerevan');
+    await visibleRows.nth(2).click();await show('Watch conditions');await show('No range set');await show('Last reviewed');
     await root.getByText('← Back to Opportunities').click();
     await visibleRows.first().click();await show('Watch only · no purchase proposed');
     assert.equal(await root.getByText(/Maximum entry/).count(),0);
     await root.getByText('← Back to Opportunities').click();
     await page.clock.setFixedTime(new Date(expiration));
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    await show('Previous ideas · 7');await expand('View previous ideas');
-    assert.equal(await visibleRows.getByText('Expired · Yerevan',{exact:true}).count(),7);
+    await root.getByRole('status').waitFor();await show('Open ideas · 7');
+    assert.equal(await visibleRows.count(),7);
+    assert.equal(await visibleRows.getByText(/Expir/).count(),0);
+    assert.equal(await visibleRows.getByText('90.10–110.00 USD',{exact:true}).count(),2);
+    onlyWatch[2].closeOn=expiration.slice(0,10);
+    onlyWatch[3].closeOn='2099-06-01';
+    await page.reload();await show('Watch · 6');await tab('Opportunities');
+    await show('Open ideas · 6');
+    assert.equal(await visibleRows.getByText('WATCH2',{exact:true}).count(),0);
+    assert.equal(await visibleRows.locator('time[datetime="2099-06-01T00:00:00+04:00"]').count(),1);
+    await layout();
+    await tab('Track Record');await root.locator('.ir-log').filter({hasText:'latest'}).click();
+    await show('Archived report · '+day);await show('WATCH2');
     mode='release';
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await show('Reload app');

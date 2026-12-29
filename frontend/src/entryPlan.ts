@@ -1,6 +1,6 @@
 import type { PortfolioDto } from './types';
 
-export type EntryBand = {low:number; high:number; rationale:string; validThrough:string};
+export type EntryBand = {low:number; high:number; rationale:string; validThrough?:string|null};
 export type Limits = {budget:string; weight:string; loss:string};
 export const emptyLimits:Limits = {budget:'',weight:'',loss:''};
 type Call = {
@@ -27,7 +27,6 @@ export function sizeEntry(c:Call,{book,limits,count,today,blocked}:Input):Size {
   const band=c.entry, v=c.value;
   if (blocked) return {status:blocked};
   if (!band) return {status:'No supported range in this report'};
-  if (band.validThrough!==today) return {status:'Expired · await a fresh review'};
   if (c.action!=='buy' && c.action!=='add') return {status:'Watch only · no purchase proposed'};
   if (!v || !(band.low>0 && band.high>band.low && band.high<v.base && band.high>v.bear && v.bear>=0))
     return {status:'Recheck valuation'};

@@ -37,27 +37,26 @@ export function Budget({book,count,limits,update}:{book:PortfolioDto;count:numbe
 }
 
 const rangePrice=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
-const expiryDay=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const displayDay=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 
 type EntryProps={
   entry?:EntryBand|null; size:Size; currency?:string; watch:boolean;
-  reportDay:string; today:string; full?:boolean;
+  reportDay:string; today:string; full?:boolean; closeWhen?:string|null; closeOn?:string|null; trigger?:string;
 };
-export function EntryReadout({entry,size,currency,watch,reportDay,today,full=false}:EntryProps) {
+export function EntryReadout({entry,size,currency,watch,reportDay,today,closeWhen,closeOn,trigger,full=false}:EntryProps) {
   const {shares,cost,loss,weight,quote,date}=size;
-  // validThrough includes the entire Yerevan day. The report also expires for ideas without a price band.
-  const through=entry?.validThrough??reportDay;
-  const nextDay=new Date(through+'T00:00:00Z');
-  nextDay.setUTCDate(nextDay.getUTCDate()+1);
   return <span className="ir-entry">
     <span className="ir-entry-fields">
       <span><small>{watch?'Watch range':'Buy range'}</small>
         {entry?<b>{rangePrice.format(entry.low)}–{rangePrice.format(entry.high)} {currency}</b>:<strong>No range set</strong>}
       </span>
-      <span><small>{through<today?'Expired':'Expires'} · Yerevan</small>
-        <time dateTime={nextDay.toISOString().slice(0,10)+'T00:00:00+04:00'}>{expiryDay.format(nextDay)} · 00:00</time>
+      <span><small>Last reviewed</small>
+        <time dateTime={reportDay}>{displayDay.format(new Date(reportDay+'T00:00:00Z'))}</time>
       </span>
     </span>
+    {closeOn&&<span>{closeOn<=today?'Closed':'Closes'} · <time dateTime={closeOn+'T00:00:00+04:00'}>{displayDay.format(new Date(closeOn+'T00:00:00Z'))} · 00:00 Yerevan</time></span>}
+    {closeWhen?<span><strong>Close if confirmed</strong> · {closeWhen}</span>:
+      trigger&&<span><strong>Review trigger</strong> · {trigger}</span>}
     {(!watch||full)&&<span>{size.status}{shares!=null&&<> · <b>{shares} {shares===1?'share':'shares'}</b> · {fmt(cost!)} {currency}</>}</span>}
     {full&&entry&&<>
       {watch?<span>If the price reaches this range, reassess the investment. A purchase requires a separate Buy recommendation.</span>:

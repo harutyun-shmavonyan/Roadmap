@@ -32,7 +32,21 @@ public static class ResearchEndpoints
             var b = await db.InvestmentBriefs.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id && r.PortfolioId == portfolio);
             if (b == null) return Results.NotFound();
             var decisions = await db.ResearchDecisions.AsNoTracking().Where(d => d.BriefId == id).OrderByDescending(d => d.Created).ToListAsync();
-            return Results.Ok(new { brief = ResearchBook.Detail(b), decisions });
+            var refs = ResearchBook.OpenIdeas(b, ResearchBook.Today).Where(i => i.BriefId != id).ToArray();
+            var origins = refs.Select(i => i.BriefId).Distinct().ToArray();
+            var continuing = new List<object>();
+            if (origins.Length > 0)
+            {
+                var reports = await db.InvestmentBriefs.AsNoTracking()
+                    .Where(x => x.PortfolioId == portfolio && origins.Contains(x.Id))
+                    .Select(x => new { x.Id, x.Report }).ToListAsync();
+                var original = reports.ToDictionary(x => x.Id, x => ResearchBook.Parse(x.Report));
+                foreach (var item in refs)
+                    if (original.TryGetValue(item.BriefId, out var source) &&
+                        source.Calls.FirstOrDefault(c => c.Symbol == item.Symbol) is {} call)
+                        continuing.Add(new { item.BriefId, item.Day, call });
+            }
+            return Results.Ok(new { brief = ResearchBook.Detail(b), decisions, continuing });
         });
         group.MapPost("/{id:guid}/decision/{symbol}", async (Guid portfolio, Guid id, string symbol, Feedback data, RoadmapDbContext db) =>
         {

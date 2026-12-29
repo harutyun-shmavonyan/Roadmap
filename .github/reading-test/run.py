@@ -151,10 +151,12 @@ item=dict(symbol='TESTX',finding='An illustrative 15% revenue increase with 10% 
           risk='Simulated demand may fall after inventory normalizes.',test='Look for a 10% reversal in the next result.',sources=links)
 def submit(job,data,rev='test1'):
     return mcp('submit_research_work',dict(portfolio_id=pid,work_json=json.dumps(dict(snapshotKey=q['snapshotKey'],day=today,job=job,revision=rev,items=[data]))))
-def decide(action):
-    payload=dict(snapshotKey=q['snapshotKey'],day=today,revision='test',headline='Research fixture published',summary='Test',macro='Test',risk='Test',warnings=[],sources=links,
+def decide(action,revision="test",omit=False,closed=None):
+    payload=dict(snapshotKey=q['snapshotKey'],day=today,revision=revision,headline='Research fixture published',summary='Test',macro='Test',risk='Test',warnings=[],sources=links,
         decisions=[dict(symbol='TESTX',action=action,reason='A fixture with a tested case and no evidence for a larger position.',horizon='1 year',priority='normal',funding='Retain available cash against the fixture case.'),
         dict(symbol='EXAMPLE',action='watch',reason='Insufficient evidence for opening an investment.',horizon='1 year',priority='normal',funding='Retain available cash.')])
+    if omit: payload['decisions'].pop()
+    if closed is not None: payload['closedIdeas']=closed
     return mcp('publish_committee_review',dict(portfolio_id=pid,review_json=json.dumps(payload)))
 assert 'error' in decide('hold')
 assert 'error' in submit('fundamentals',item)
@@ -201,3 +203,22 @@ assert req('GET',root+'/'+report['id'])['brief']['report']['calls'][0]['value'][
 assert len(req('GET','/api/portfolio/portfolios/'+pid+'/transactions'))==1
 ok('validated successful committee, retained archive and reconciled forward and DCF models')
 
+
+# Omission must preserve the original source without counting it as a fresh watch.
+omitted=decide('hold','omit',True)
+carry=req('GET',root+'/'+omitted['id'])
+assert carry['continuing'][0]['briefId']==report['id']
+assert carry['continuing'][0]['call']['symbol']=='EXAMPLE'
+assert len(carry['brief']['report']['calls'])==1
+assert desk()['openIdeas'][0]['briefId']==report['id']
+closure=dict(symbol='EXAMPLE',reason='Fixture results confirm the original thesis failed.',sources=links)
+assert 'error' in decide('hold','close',True,[{**closure,'sources':[]}])
+assert 'error' in decide('hold','close',False,[closure])
+closed=decide('hold','close',True,[closure])
+assert decide('hold','close',True,[closure])['reused']
+assert req('GET',root+'/'+closed['id'])['continuing']==[]
+assert desk()['openIdeas']==[]
+assert req('GET',root+'/'+report['id'])['brief']['report']['calls'][1]['symbol']=='EXAMPLE'
+assert 'id' in decide('hold','renew')
+assert len(desk()['openIdeas'])==1
+ok('verified carry-forward, evidence-based closure, history and fresh re-entry')
