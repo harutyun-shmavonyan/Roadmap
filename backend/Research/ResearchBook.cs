@@ -12,11 +12,14 @@ namespace Roadmap.Api.Research;
 public record Citation(string Title, string Url, DateOnly Date);
 public record Scenarios(string Currency, decimal Bear, decimal Base, decimal Bull, string Method);
 public record EquityModel(decimal CashPerShare, decimal Growth, decimal Discount, decimal Terminal);
+// The price band is an analyst judgment in the same currency as the scenarios.
+// The daily call expires at the end of the report day, independently of thesis horizon.
+public record EntryBand(decimal Low, decimal High, string Rationale, DateOnly ValidThrough);
 public record Viewpoint(string Symbol, string Action, string Priority, string Change, string Thesis,
     string BearCase, string Invalidation, string Catalyst, string Horizon, Citation[] Sources,
     string? Fundamentals = null, string? Expectations = null, string? Funding = null, decimal? TargetPct = null,
     Scenarios? Value = null, EquityModel? Dcf = null, decimal? ReferencePrice = null,
-    DateOnly? PriceDate = null, string? Currency = null);
+    DateOnly? PriceDate = null, string? Currency = null, EntryBand? Entry = null);
 public record BriefInput(string RunKey, string SnapshotKey, DateOnly Day, string Headline, string Summary,
     string Macro, string Risk, string[] Warnings, Viewpoint[] Calls, Citation[] Sources);
 public record Feedback(string Choice, string? Note);
@@ -47,6 +50,22 @@ public static class ResearchBook
     static bool Bad(Citation[]? sources, DateOnly day) => sources == null || sources.Length > 20 ||
         sources.Any(s => s == null || Blank(s.Title) || s.Date == default || s.Date > day ||
             !Uri.TryCreate(s.Url, UriKind.Absolute, out var u) || u.Scheme != "https" || u.Host.Length == 0 || u.UserInfo != "");
+
+    public static string? CheckEntry(Viewpoint c, Holding? holding, DateOnly day)
+    {
+        bool proposed = c.Action is "buy" or "add";
+        if (c.Entry is not {} band)
+            return proposed ? $"{c.Symbol}: supply an evidence-based entry range, or use watch/review." : null;
+        if ((!proposed && c.Action != "watch") || c.Value is not {} v || band.Low <= 0 ||
+            band.Low >= band.High || band.High >= v.Base || band.High <= v.Bear ||
+            decimal.Round(band.Low, 4) != band.Low || decimal.Round(band.High, 4) != band.High ||
+            band.ValidThrough != day || (band.Rationale?.Trim().Length ?? 0) is < 40 or > 2000)
+            return $"{c.Symbol}: check entry prices, valuation, rationale and report day.";
+        var quote = holding?.Price ?? c.ReferencePrice;
+        if (proposed && (quote == null || quote < band.Low || quote > band.High))
+            return $"{c.Symbol}: quote outside the entry range. Use watch/review.";
+        return null;
+    }
 
     static string? Check(BriefInput b, Snapshot snap)
     {
@@ -79,6 +98,7 @@ public static class ResearchBook
             if (c.Value is {} v && (v.Bear < 0 || v.Base <= 0 || v.Bear > v.Base || v.Base > v.Bull ||
                 Blank(v.Method) || Blank(v.Currency) || v.Currency != (h?.Currency ?? c.Currency)))
                 return $"Invalid bear/base/bull values or currency for {c.Symbol}.";
+            if (CheckEntry(c, h, b.Day) is {} issue) return issue;
             if (c.Dcf != null && (!Valuation.Valid(c.Dcf) || c.Value == null)) return "Invalid DCF assumptions or missing value.";
             if (c.Action is "buy" or "add" or "exit" or "trim")
             {

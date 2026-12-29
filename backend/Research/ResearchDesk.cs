@@ -14,7 +14,7 @@ public record Note(string Symbol,string Finding,string Risk,string Test,Citation
     Dictionary<string,decimal>? Constituents=null,string? Reviewer=null,EquityModel? Dcf=null,
     Dictionary<DateOnly,decimal>? Distributions=null);
 public record Submission(string SnapshotKey,DateOnly Day,string Job,string Revision,Note[] Items);
-public record Verdict(string Symbol,string Action,string Priority,string Reason,string Funding,string Horizon);
+public record Verdict(string Symbol,string Action,string Priority,string Reason,string Funding,string Horizon,EntryBand? Entry=null);
 public record Resolution(string SnapshotKey,DateOnly Day,string Revision,string Headline,string Summary,
     string Macro,string Risk,string[] Warnings,Citation[] Sources,Verdict[] Decisions);
 public record Written(string Job,string Symbol,DateOnly Day,DateTime Stamp,string Revision,Note Note);
@@ -177,9 +177,16 @@ public static class Desk
             
             return new {job,day,due=day==null||gaps>0?Day:Research.Contains(job)&&queue.Length>0?rows.Where(r=>r.Job==job&&queue.Any(q=>q.symbol==r.Symbol)).Select(r=>Due(job,r.Day)).DefaultIfEmpty(Day).Min():Due(job,day.Value),gaps,items=items.Count};
         }).ToArray();
-        var latest=await db.InvestmentBriefs.AsNoTracking().Where(x=>x.PortfolioId==id&&x.RunKey.StartsWith("desk-"))
-            .OrderByDescending(x=>x.Published).Select(x=>new{x.Id,x.Day,x.Published,x.RunKey}).FirstOrDefaultAsync();
-        return new {day=Day,snapshotKey=ResearchBook.Capture(b).Key,queue,jobs,latest,
+        var last=await db.InvestmentBriefs.AsNoTracking().Where(x=>x.PortfolioId==id&&x.RunKey.StartsWith("desk-"))
+            .OrderByDescending(x=>x.Published).ThenBy(x=>x.Id)
+            .Select(x=>new{x.Id,x.Day,x.Published,x.RunKey,x.Report}).FirstOrDefaultAsync();
+        var latest=last==null?null:new { last.Id,last.Day,last.Published,last.RunKey };
+        // Only current external purchases need the extra check. Excluded candidates can number in the thousands.
+        var buys=last?.Day==Day ? ResearchBook.Parse(last.Report).Calls
+            .Where(c=>c.Action=="buy").Select(c=>c.Symbol).ToHashSet() : new HashSet<string>();
+        var ideaGaps=rows.Where(r=>r.Job=="discovery" && buys.Contains(r.Symbol))
+            .Select(r=>new { r.Symbol, missing=Missing(r.Symbol,rows), r.Note.Status }).ToArray();
+        return new {day=Day,snapshotKey=ResearchBook.Capture(b).Key,queue,jobs,latest,ideaGaps,
             rows=rows.DistinctBy(r=>(r.Job,r.Symbol)).Where(r=>filter==null || filter==r.Job || filter==r.Symbol).ToArray()};
     }
     public static async Task<object> Decide(RoadmapDbContext db,Guid id,Resolution b)
@@ -220,7 +227,7 @@ public static class Desk
                 k?.Finding??anchor?.Risk??"Insufficient verified evidence.",k?.Test??anchor?.Test??"Reassess after verified results.",
                 anchor?.Catalyst??v?.Test??"Next financial disclosure",d.Horizon,sources,
                 f==null?null:f.Finding+"\n"+f.Capital,v?.Test,d.Funding,null,value,value==null?null:v?.Dcf,
-                h==null?v?.Price:null,h==null?v?.PriceDate:null,h==null?v?.Currency:null));
+                h==null?v?.Price:null,h==null?v?.PriceDate:null,h==null?v?.Currency:null,d.Entry));
         }
         var open=book.Positions.Count(x=>Missing(x.Instrument.Symbol,rows).Length>0);
         if(open>0)warnings.Add($"Holdings needing further work · {open}. See Coverage for the missing steps.");

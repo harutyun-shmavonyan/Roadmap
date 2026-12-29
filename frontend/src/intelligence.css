@@ -93,3 +93,12 @@
   .ir-health summary b {width:100%;padding-left:18px}
   .ir-root .ir-panel .ir-panel {padding:12px}
 }
+
+.ir-entry {display:grid;gap:5px;font-size:13px}
+.ir-entry b {color:var(--ir-ink)}
+.ir-row .ir-entry {margin-top:8px;border-left:3px solid var(--ir-ink);padding-left:10px}
+.ir-panel>.ir-entry {gap:10px;font-size:14px}
+.ir-budget .ir-spread>label {width:min(100%,220px)}
+.ir-budget .ir-spread>label input {width:100%;box-sizing:border-box}
+.ir-root>.ir-warn {margin:10px 14px}
+@media(max-width:520px){.ir-budget .ir-spread>label {width:100%}}

@@ -8,13 +8,15 @@ const past = '2024-01-01';
 const calls = ['buy','add','trim','exit','hold','review','watch'].map((action,i)=>({
   symbol:'TEST'+i, action, priority:'normal', change:'Case '+i, sources:[],
   thesis:'Example thesis', referencePrice:100, priceDate:day, horizon:'12 months',
-  value:{currency:'USD',bear:80,base:120,bull:150,method:'Model'}
+  entry:['buy','add','watch'].includes(action)?{low:90,high:110,validThrough:day,rationale:'Research explaining both bounds and the downside.'}:null,
+  invalidation:'Sales fall',value:{currency:'USD',bear:80,base:120,bull:150,method:'Model'}
 }));
 const holdings = calls.slice(1,-1).map(({symbol})=>({symbol,quantity:1,price:100,priceDate:day,weight:20}));
 const book = {id:'p',name:'Test',baseCurrency:'USD',summary:{unpriced:[],marketValue:500,totalValue:500},
-  positions:holdings.map(h=>({...h,instrument:{symbol:h.symbol,name:'Company',currency:'USD',lastPrice:100,lastPriceDate:day}})),
+  positions:holdings.map(h=>({...h,marketValue:100,instrument:{symbol:h.symbol,name:'Company',currency:'USD',lastPrice:100,lastPriceDate:day}})),
   allocation:{byHolding:[],bySector:[],byCurrency:[]}};
-const desk = {day,snapshotKey:'s',jobs:[{job:'news',day,due:day,gaps:1,items:1}],
+const desk = {day,snapshotKey:'s',jobs:[{job:'news',day,due:'2099-01-01',gaps:0,items:1}],
+  ideaGaps:[{symbol:'TEST0',status:'shortlist',missing:[]}],
   rows:[{symbol:'BOOK',day,job:'industry',note:{finding:'Test industry',sources:[]}}],
   queue:holdings.map(h=>({...h,missing:[],values:[80,120,150],method:'model'}))};
 const history = ['latest','archive'].map((id,i)=>({id,day:i?past:day,headline:id,published:day}));
@@ -29,8 +31,9 @@ try {
     await page.route('**/*',route=>{
       const {origin,pathname}=new URL(route.request().url());
       if(origin!=='http://local.test')return route.abort();
+      if(mode==='release'&&pathname==='/')return route.fulfill({contentType:'text/html',body:'<script type="module" src="/assets/index-other.js"></script>'});
       if(pathname==='/'||pathname.startsWith('/assets/'))
-        return route.fulfill({path:resolve('dist',pathname==='/'?'index.html':pathname.slice(1))});
+        return route.fulfill({path:resolve(process.env.TEST_DIST||'dist',pathname==='/'?'index.html':pathname.slice(1))});
       const json={
         '/api/auth/state':{authenticated:true},'/api/roadmaps':[],
         '/api/portfolio/portfolios':[book],'/api/portfolio/portfolios/p':book,
@@ -52,6 +55,19 @@ try {
     await page.goto('http://local.test/#/intelligence');
     await show('Proposed changes · 4');
     assert.deepEqual(await root.locator('.ir-nav button').allTextContents(),['Today','Portfolio','Opportunities','Track Record']);
+    const first=root.locator('button.ir-row:visible').filter({hasText:'TEST0'}).first();
+    const qty=async (pattern)=>assert.match(await first.innerText(),pattern);
+    await qty(/Enter available cash/);
+    await root.getByLabel('Available cash (USD)').fill('1000');
+    await qty(/4 shares.*440 USD/);
+    await expand('Optional limits');
+    await root.getByLabel('Maximum in one stock').fill('15');
+    await root.getByLabel('Bear-case loss on new shares').fill('40');
+    await qty(/1 share .*110 USD/);
+    await root.getByLabel('Bear-case loss on new shares').fill('0');
+    await qty(/0 shares/);
+    await root.getByLabel('Bear-case loss on new shares').fill('90');
+    await qty(/2 shares/);
     assert.equal(await root.getByText('Case 4',{exact:true}).isVisible(),false);
     await expand('Hold · 1'); await show('Case 4'); await show('Needs review · 1'); await show('Watch · 1');
     await layout(); await expand('Research coverage'); await show('Research jobs'); await expand('Research coverage');
@@ -59,19 +75,42 @@ try {
     await expand('Allocation'); await show('Capital allocation'); await expand('Compare valuations'); await show('Latest model inputs'); await layout();
     await tab('Opportunities'); await show('New ideas · 2'); await expand('Industry radar'); await show('Structural changes and market screening');
     await expand('Compare valuations'); await show('Latest model inputs'); await layout();
-    await root.getByText('Case 0',{exact:true}).click(); await show('Entry and position size'); await show('Valuation · USD per share');
+    await qty(/2 shares/);
+    await first.click(); await show('Entry and position size'); await show('Valuation · USD per share');
+    await show('Estimated loss at bear value · 60 USD · Direct weight after purchase 14.67%');
     await root.getByText('← Back to Opportunities').click();
     await tab('Track Record'); await show('Recommendation outcomes'); await show('Decision history');
     await root.locator('.ir-log').filter({hasText:'archive'}).click(); await show('Archived report · '+past);
-    await root.getByText('Case 0',{exact:true}).click(); await show('Archived report · '+past);
+    await qty(/Archived · no current size/);
+    await first.click(); await show('Archived report · '+past);
     await root.getByText('Back to Track Record').click(); await show('Published reports');
     calls[4].priority='high';
     await page.reload();await show('Case 4');calls[4].priority='normal';
+    book.summary.cash=300;
+    await page.reload();await show('Proposed changes · 4');await qty(/1 share .*110 USD/);
+    await root.getByLabel('Available cash (USD)').fill('10000');await qty(/1 share .*110 USD/);
+    calls[0].referencePrice=120;
+    await page.reload();await show('Proposed changes · 4');await qty(/Above range/);
+    calls[0].referencePrice=89;
+    await page.reload();await show('Proposed changes · 4');await qty(/Below range/);
+    calls[0].referencePrice=100;
+    calls[0].priceDate=past;
+    await page.reload();await show('Proposed changes · 4');await qty(/stale/);
+    calls[0].priceDate=day;
+    desk.ideaGaps[0].missing=['challenge'];
+    await page.reload();await show('Proposed changes · 4');await qty(/Research incomplete/);
+    desk.ideaGaps[0].missing=[];
+    const entry=calls[0].entry; delete calls[0].entry;
+    await page.reload();await show('Proposed changes · 4');await qty(/No entry plan in the original report/);
+    calls[0].entry=entry;delete book.summary.cash;
     for(mode of ['late','changed','empty']){
       await page.reload();await root.locator('.ir-hero').waitFor(); await tab('Opportunities');
       if(mode==='empty')await show('Awaiting a published review.');
       else {await show('Previous ideas · 2');await root.getByRole('status').waitFor();}
     }
+    mode='release';
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await show('Reload app');
     assert.deepEqual(errors,[]); console.log('Passed at '+width+'px'); await page.close();
   }
 } finally { await browser.close(); }

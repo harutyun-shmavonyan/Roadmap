@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { PortfolioDto, PortfolioListItemDto, AllocationSlice } from './types';
 import './intelligence.css';
+import { sizeEntry, type EntryBand, type Size } from './entryPlan';
+import { Budget, EntryReadout, ReleaseNotice, useBudget } from './EntryControls';
 
 type Src = { title:string; url:string; date:string };
 type Dcf = { cashPerShare:number; growth:number; terminal:number; discount:number };
 type Idea = {
+  entry?:EntryBand|null;
   symbol:string; action:string; priority:string; change:string; thesis:string; bearCase:string;
   invalidation:string; catalyst:string; horizon:string; sources:Src[]; fundamentals?:string;
   expectations?:string; funding?:string; targetPct?:number; currency?:string; referencePrice?:number;
@@ -19,7 +22,7 @@ type Detail = {brief:{ id:string; portfolioId:string; published:string;
   report:{day:string; headline:string; summary:string; macro:string; risk:string; warnings:string[]; calls:Idea[]; sources:Src[]};
 }; decisions:Decision[]};
 type ResearchItem={job:string;symbol:string;day:string;revision:string;note:{finding:string;risk:string;test:string;sources:Src[];reviewer?:string;method?:string;confidence?:string;capital?:string;quality?:string;catalyst?:string;status?:string;unit?:string;currency?:string;drivers?:number[];multipliers?:number[];constituents?:Record<string,number>}};
-type Desk={snapshotKey?:string;day:string;queue:{symbol:string;missing:string[];due:string;updated?:string;values:number[];method?:string;weight?:number}[];jobs:{job:string;day?:string;due:string;gaps:number;items:number}[];rows:ResearchItem[];latest?:{day:string}};
+type Desk={ideaGaps?:{symbol:string;missing:string[];status:string}[];snapshotKey?:string;day:string;queue:{symbol:string;missing:string[];due:string;updated?:string;values:number[];method?:string;weight?:number}[];jobs:{job:string;day?:string;due:string;gaps:number;items:number}[];rows:ResearchItem[];latest?:{day:string;id?:string}};
 type Metrics = {possible:number;funds:{symbol:string;covered:number}[];overlap:Record<string,number>;books:number;combined:{symbol:string;weight:number}[];actual:{realized:number;unrealized:number;dividends:number;fees:number;totalGain:number;xirr?:number};unscored:string[]; pairs:{a:string;b:string;r:number;count:number}[]; candidates:number;
   measured:{id:string;day:string;symbol:string;action:string;bench:string;first:string;last:string;total:boolean;drawdown:number;confidence:string;days:number;stock:number;index:number;edge:number}[] };
 const tabs = ['Today','Portfolio','Opportunities','Track Record'] as const;
@@ -63,7 +66,7 @@ function DcfLab({model,price,currency}:{model:Dcf;price?:number|null;currency:st
     <small>Changing assumptions here leaves the original report intact.</small>
   </section>;
 }
-function Dossier({idea:c,data,save}:{idea:Idea;data:Detail;save:(d:Decision)=>void}) {
+function Dossier({idea:c,data,save,size}:{size:Size;idea:Idea;data:Detail;save:(d:Decision)=>void}) {
   const h=data.brief.snapshot.holdings.find(x=>x.symbol===c.symbol);
   const ref=h?.price??c.referencePrice, v=c.value;
   const [choice,choose]=useState(''),[note,write]=useState(''),[busy,setBusy]=useState(false),[err,error]=useState('');
@@ -81,10 +84,11 @@ function Dossier({idea:c,data,save}:{idea:Idea;data:Detail;save:(d:Decision)=>vo
     <div className="ir-grid">{[['What changed',c.change],['Investment thesis',c.thesis],['Financial position',c.fundamentals],['Market expectations',c.expectations],
       ['Strongest objection',c.bearCase],['What would invalidate it',c.invalidation],['Next catalyst',c.catalyst],['Funding and alternatives',c.funding]]
       .map(([title,body])=>body?<section className="ir-panel" key={title}><h3>{title}</h3><p>{body}</p></section>:null)}</div>
-    {(c.action==='buy'||c.action==='add')&&<section className="ir-panel">
-      <h3>Entry and position size</h3>
-      <p>{c.targetPct!=null?'Proposed weight · '+pct(c.targetPct)+'.':'No target weight supplied.'} The report gives no entry range or share count.</p>
-      <small>Bear, base and bull are estimates of value per share.</small>
+    {(c.action==='buy'||c.action==='add'||c.entry)&&<section className="ir-panel">
+      <h3>{c.action==='watch'?'Conditional entry':'Entry and position size'}</h3>
+      <EntryReadout entry={c.entry} size={size} currency={v?.currency} full/>
+      {!c.entry&&<small>The original report did not include an entry plan. Valuation scenarios alone cannot determine a purchase price.</small>}
+      <p><b>Reassess if</b> · {c.invalidation}</p>
     </section>}
     {v && <section className="ir-panel"><h3>Valuation · {v.currency} per share</h3>
       <div className="ir-grid">{[['Reference',ref],['Bear',v.bear],['Base',v.base],['Bull',v.bull]].map(([t,n])=>
@@ -171,10 +175,11 @@ export function IntelligencePage() {
     return ()=>{live=false};
   },[tick]);
   return <div className="ir-root m-shell">
+    <ReleaseNotice/>
     <div className="ir-top"><h1>Portfolio Intelligence</h1>
       {books&&books.length>0&&<select aria-label="Portfolio" value={id} onChange={e=>setId(e.target.value)}>
         {books.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>}
-      <button onClick={()=>reload(tick+1)}>Refresh</button>
+      <button onClick={()=>reload(tick+1)}>Refresh data</button>
     </div>
     {error?<p className="ir-warn" role="alert">{error}</p>:!books?<p>Loading portfolios…</p>:!id?<div className="ir-body"><section className="ir-panel">
       <h2>Start with a portfolio</h2><p>Add holdings in Portfolio to see exposure, research and investment decisions here.</p>
@@ -255,6 +260,7 @@ function Workspace({id}:{id:string}) {
     return ()=>{live=false};
   },[id,selected]);
   useEffect(()=>{document.querySelector('.ir-root')?.scrollTo(0,0)},[focus,tab,selected]);
+  const budget=useBudget(id+":"+selected);
   if(err)return <p role="alert" className="ir-warn">{err}</p>;
   if(!book||!history)return <div className="ir-body">Loading research…</div>;
   const latest=history.history[0]?.id, detail=data?.brief.id===selected?data:undefined;
@@ -276,10 +282,24 @@ function Workspace({id}:{id:string}) {
     setData(old=>old?.brief.id===d.briefId?{...old,decisions:[d,...old.decisions]}:old);
     setHistory(old=>old&&{...old,events:[d,...old.events]});
   }
+  const purchases=calls.filter(c=>c.action==='buy'||c.action==='add');
+  function plan(c:Idea) {
+    const gap=c.action==='buy'?desk?.ideaGaps?.find(q=>q.symbol===c.symbol):desk?.queue.find(q=>q.symbol===c.symbol);
+    const blocked=historical?'Archived · no current size':stale?'Expired · await a fresh report':changed?'Portfolio changed · reassess':
+      !desk||desk.day!==today?'Refresh research coverage':
+      desk.latest?.id&&desk.latest.id!==selected?'New report available · refresh':
+      c.action==='watch'?'Watch only · no purchase proposed':
+      !c.entry?'No entry plan in the original report':
+      !gap||gap.missing.length||('status' in gap&&gap.status!=='shortlist')?'Research incomplete · reassess':
+      due.some(j=>['news','monitor','risk','allocation'].includes(j.job))?'Risk checks due · reassess':undefined;
+    return sizeEntry(c,{book:book!,limits:budget.limits,count:purchases.length,today,blocked});
+  }
   function row(c:Idea){
     const decision=detail?.decisions.find(d=>d.symbol===c.symbol);
     return <button key={c.symbol} className="ir-row" onClick={()=>setFocus(c.symbol)}>
-      <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>{c.change}</span>
+      <strong>{c.symbol}</strong><span className={'ir-tag '+c.action}>{c.action}</span><span>{c.change}
+        {(c.action==='buy'||c.action==='add'||c.entry)&&<EntryReadout entry={c.entry} size={plan(c)} currency={c.value?.currency}/>}
+      </span>
       <small>{decision?.choice??c.priority+' priority'} ›</small></button>;
   }
   const work=desk?.rows??[], queue=desk?.queue??[];
@@ -294,6 +314,8 @@ function Workspace({id}:{id:string}) {
   const stale=!!report&&report.day!==today;
   const outdated=stale||changed||historical;
   const pending=loading||!!selected&&!detail;
+  const controls=!outdated && purchases.some(c=>c.entry) &&
+    <Budget book={book} count={purchases.length} {...budget}/>;
   const valuations=<details className="ir-panel ir-proof">
     <summary><strong>Compare valuations</strong><span>Holdings and ideas</span></summary>
        <section className="ir-panel"><h3>Per-share scenarios · {eligible.length} current holding models</h3>
@@ -342,7 +364,8 @@ function Workspace({id}:{id:string}) {
         Treat these calls as historical until a fresh review is published.
       </div>}
     {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>setFocus('')}>← Back to {historical?'report':tab}</button>
-      <Dossier key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
+      {(idea.action==='buy'||idea.action==='add')&&controls}
+      <Dossier size={plan(idea)} key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Today'&&<>
       <section className="ir-hero">
         <div><small>{report?'Research brief  /  '+report.day:'Portfolio overview  /  '+book.baseCurrency}</small>
@@ -354,9 +377,11 @@ function Workspace({id}:{id:string}) {
           <><small>Priced investments</small><strong>{number(book.summary.marketValue)}</strong><span>{coverage} holdings · {book.summary.pricesAsOf??'Awaiting prices'}</span></>}</aside>
       </section>
       {report?<>{report.warnings.map((w,i)=><div key={i} className="ir-warn">{w.replace('See Coverage','See Research coverage').replace(/^1 holdings need /,"1 holding needs ")}</div>)}
+        {controls}
+        {outdated&&!historical&&<small>Previous report · All entry plans are inactive.</small>}
         <section className="ir-panel">
           <h3>{outdated?'Previously proposed changes':'Proposed changes'} · {proposals.length}</h3>
-          {proposals.length?proposals.map(row):<p>No trades proposed in this report.</p>}
+          {proposals.length?proposals.map(row):<p>No trades proposed in this report. Share counts appear only for supported Buy or Add calls.</p>}
           {!!attention.length&&<><h3>Needs review · {attention.length}</h3>{attention.map(row)}</>}
           {!!watches.length&&<><h3>Watch · {watches.length}</h3>{watches.map(row)}</>}
           {!!holds.length&&<details key={selected} className="ir-proof" open={holds.some(c=>c.priority==='high')}>
@@ -401,10 +426,11 @@ function Workspace({id}:{id:string}) {
     </details>
     </>}
     {tab==='Opportunities'&&<>
+      {ideas.some(c=>c.action==='buy')&&controls}
       <section className="ir-panel">
         <h3>{outdated?'Previous ideas':'New ideas'} · {ideas.length}</h3>
-        <small>{report&&<>Published {report.day} · </>}Companies outside the portfolio at publication. Each report replaces this list. Older ideas stay in Track Record.</small>
-        {ideas.length?ideas.map(row):<p>{report?'No new candidate passed this review.':'Awaiting a published review.'}</p>}
+        <small>{report&&<>Published {report.day} · {outdated?'Inactive':'Expires at midnight'} (Yerevan). </>}Each report replaces this list. Older ideas stay in Track Record.</small>
+        {ideas.length?(outdated?<details className="ir-proof"><summary><strong>View previous ideas</strong></summary>{ideas.map(row)}</details>:ideas.map(row)):<p>{report?'No new candidate passed this review.':'Awaiting a published review.'}</p>}
       </section>
       {valuations}
       <details className="ir-panel ir-proof"><summary><strong>Industry radar</strong><span>Industry research, screening and news</span></summary>
