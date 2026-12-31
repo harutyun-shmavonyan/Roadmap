@@ -87,7 +87,7 @@ public static class OpportunityIntake
                 FROM opportunity_news WHERE published BETWEEN {now.AddDays(-14)} AND {now}
             ) d WHERE rn=1 ORDER BY published DESC,link
             """).ToListAsync();
-        var health=await Feeds(db);
+        var health=(await Feeds(db)).Where(x=>Sources.Any(f=>f.Id==x.Name)).ToList();
         var counts=new Meter(stocks.Count,stocks.DistinctBy(x=>x.Country).Count(),stocks.Count(x=>x.OperatingCashYield.HasValue),
             stocks.Count(x=>x.Move.HasValue),news.Count,news.DistinctBy(x=>x.Sector).Count(),
             health.Count(x=>x.Error==null && x.Success>now.AddHours(26*-1)),Sources.Length,
@@ -129,7 +129,7 @@ public static class OpportunityIntake
         }
         if(mode=="feeds")
         {
-            var health=await Feeds(db);
+            var health=(await Feeds(db)).Where(x=>Sources.Any(f=>f.Id==x.Name)).ToList();
             return Sources.Select(f=>new{f.Id,f.Area,f.Url,f.Basket,state=health.Find(x=>x.Name==f.Id)});
         }
         if(mode=="desk")return Page((await Desk.Read(db,book)).OrderByDescending(x=>x.Stamp)

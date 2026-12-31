@@ -57,7 +57,9 @@ public sealed class PublicFeeds(IServiceScopeFactory scopes, MarketDataSettings 
                 foreach (var key in FundData.Urls.Keys.Prepend("annual").Prepend("sec"))
                 {
                     if (saved.TryGetValue(key, out var last) &&
-                        last.Checked.AddHours(last.Failure == null ? 6 : 1) > DateTime.UtcNow) continue;
+                        last.Checked.AddHours(last.Failure == null ? 6 : 1) > DateTime.UtcNow &&
+                        // Refresh an older annual snapshot once to populate the cash-flow screen.
+                        (key!="annual" || last.Failure!=null || last.Payload?.Contains("\"operatingCash\"")==true)) continue;
                     string? payload = null, failure = null;
                     try
                     {

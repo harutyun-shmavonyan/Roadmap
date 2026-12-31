@@ -48,6 +48,8 @@ try
     await Ingest(db,feed,rss,default);
     await Ingest(db,feed,rss,default);
     Assert((await OpportunityIntake.Read(db)).Counts.Headlines==1,"idempotent refresh");
+    await db.Database.ExecuteSqlRawAsync("INSERT INTO opportunity_feeds(name,checked,success) VALUES('retired',now(),now())");
+    Assert((await OpportunityIntake.Read(db)).Counts.Feeds==1,"retired feeds excluded");
     if(args.Length>1)
     {
         foreach(var f in Sources)
