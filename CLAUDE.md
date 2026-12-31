@@ -759,9 +759,17 @@ draft sprint's weeks with the experiences dated in each, disables ▶ Start unti
 "+ Add" opens **the whole Experiences tab** over the sprint modal (`ExperiencesPage` with its
 `schedule` prop — `ExperienceScheduleMode`: the week's from/to, `onChanged`, `onClose`): the same cards,
 filters, detail view and form, filtered to Planned by default, plus a banner naming the week,
-"+ New experience" with the week filled in (`initialPeriod`), and "📅 Add to this week" on every planned card
-and its detail view ("Move to this week" when it is dated elsewhere); cards already in the week say so and carry
-"Remove" (back to undated). Every save, flip or delete calls `onChanged`, so the sprint modal's counts follow.
+"+ New experience" with the week filled in (`initialPeriod`), and "📅 Add to this week" on each card offered
+and its detail view. Every save, flip or delete calls `onChanged`, so the sprint modal's counts follow.
+
+**Schedule mode offers only what still needs a week** (2026-12-31, the user's call: "if something is scheduled
+already don't suggest it in the scheduling list"). A planned experience that already has a week — this one, or
+any week that is not over yet (`isScheduled` in `ExperiencesPage.tsx`: dated, and `max(end date, the Sunday of
+its start date's week) ≥ today`) — is left out of the cards. This week's own are **chips in the banner**
+(`.xp-week-chip`: the title opens the detail view, × takes a planned one back out, undated; a done one has a ✓
+and no ×). A plan whose week passed without it being done is not scheduled any more, so it is offered again,
+as "Move to this week". Done experiences are untouched by this (the All / Done filters still list them), and
+the ordinary Experiences tab lists everything as before.
 
 **An experience belongs to a week, not to a day of it** (2026-12-31, the user's call: "attached to the week not
 to specific days… every day to show all experiences"; it replaces the From–To period picker of 2026-12-25).
@@ -806,7 +814,7 @@ inside the card that names the sprint. Escape closes the window unless an experi
 Styles are the `sp-*` block in `styles.css`. A new start condition belongs in the draft card's checklist.
 **On phones** (< 768px) the Sprints window and the Experiences tab opened from it are full-screen sheets
 (safe areas respected, sticky Sprints header, 44px close/⋯ targets, dates and "days left" on separate
-lines); in schedule mode the Experiences cards drop their cover image so "Schedule <period>" stays in
+lines); in schedule mode the Experiences cards drop their cover image so "Add to this week" stays in
 reach. Inline badge icons (`NavIcons.tsx`: `ScalesIcon` for Weighted scoring, `CalendarIcon` for Schedule, `BookIcon` / `PlateIcon` for the Nutrition views) are app-icon tiles — gradient + gloss in `currentColor` (or `tone`), glyph knocked out in `ink` (white; on a filled button pass the button colour as `ink` and `tone="#fff"`). No emoji for these.
 
 ## Sprint network schedule (2026-11-16)
