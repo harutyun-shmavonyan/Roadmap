@@ -331,6 +331,27 @@ grades, resources and timeline vanish from every read while the rows stay recove
 unique index is filtered to live courses (migration `CourseSlugUniqueAmongLive`), so a course can be
 imported again under a deleted one's slug and starts fresh.
 
+## Courses — writing them: the `course-writer` skill (2026-12-31)
+
+`skills/course-writer/` holds the rules that are the same for every course (the user's ask: "take whatever
+is not specific to Atlas… and create a skill"): the three content rules, the first-read explanation style,
+how a theory section is built, one lead author plus a separate reviewer, the checks before publishing,
+grading on meaning. They were lifted from the Atlas course's `instructions.md`, which keeps its own copy
+plus the Atlas-only conventions (stage file, lesson = milestone, C#/.NET lens). **A course's
+`instructions.md` wins over the skill**; the skill applies where the instructions are silent.
+
+- `references/review-checklist.md` is the reviewer agent's brief, `references/grading.md` the grading rules,
+  `references/roadmap-tools.md` the tool map, what the lesson page renders (standard Markdown, no Mermaid)
+  and the on-disk lesson layout.
+- `scripts/` (stdlib Python, `ROADMAP_TOKEN` from `issue_api_token` in `~/.config/roadmap/credentials.env`):
+  `dump_course.py` puts a course on disk; `check_lesson.py` does the mechanical checks (objectives heading,
+  predictions with answers, five self-check questions, flashcard form, `---` under text, Mermaid);
+  `publish_lessons.py` sends a lesson directory through `import_course_outline` over `/mcp` and compares the
+  read-back with the files. A theory section is 60–100 KB, so lessons are written as files and published
+  from them, never retyped into a tool call.
+- Like the other skills, the copy Claude runs is the one in the user's account; a change here has to be
+  uploaded there.
+
 ## Courses — reading a lesson: the outline and the Markdown rules
 
 A lesson page carries a **contents rail at its right edge** (`LessonOutline` in `CoursesPage.tsx`, the
