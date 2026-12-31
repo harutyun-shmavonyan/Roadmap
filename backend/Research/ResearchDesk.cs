@@ -58,7 +58,7 @@ public static class Desk
     static bool Valid(Citation c)=>c!=null && Text(c.Title,3) && c.Date>new DateOnly(1990,1,1) && c.Date<=Day
         && Uri.TryCreate(c.Url,UriKind.Absolute,out var u) && u.Scheme=="https" && u.UserInfo=="" &&
            u.Host.Contains('.') && !u.IsLoopback && u.Host!="example.org";
-    static bool Ticker(string s)=>s!=null && Regex.IsMatch(s,@"\A[A-Z0-9.^_-]{1,20}\z");
+    internal static bool Ticker(string s)=>s!=null && Regex.IsMatch(s,@"\A[A-Z0-9.^_-]{1,20}\z");
     static string? Validate(string job,Note n)
     {
         if (!Ticker(n.Symbol) || (!Research.Contains(job) && job is not ("discovery" or "returns") && n.Symbol!="BOOK") ||

@@ -29,8 +29,8 @@ public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices,
     });
     [McpServerTool(Name="get_research_desk"),Description("Portfolio coverage, due work, source trail and most recent committee. section summary, a ticker or job, omit for all.")]
     public async Task<string> State(Guid portfolio_id,string? section=null) => Desk.J(await Desk.State(db,portfolio_id,section));
-    [McpServerTool(Name="get_book_analysis"),Description("All eligible pairs, detected fund overlap, same-base combined holdings and paper outcomes. Data quality varies.")]
-    public async Task<string> Metrics(Guid portfolio_id) => Desk.J(await BookAnalysis.Calculate(db,portfolio_id));
+    [McpServerTool(Name="get_book_analysis"),Description("All eligible pairs, fund sources and coverage, direct plus ETF exposure by ticker (top 25, direct stocks and overlaps, full=true for all), same-base combined holdings and paper outcomes. Data quality varies.")]
+    public async Task<string> Metrics(Guid portfolio_id,bool full=false) => Desk.J(await BookAnalysis.Calculate(db,portfolio_id,full));
     [McpServerTool(Name="submit_research_work"),Description("Append one job batch to the private research queue. Use get_desk_contract. No positions or prices are changed.")]
     public async Task<string> Write(Guid portfolio_id,string work_json)
     {
@@ -44,7 +44,7 @@ public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices,
         try{return Desk.J(await Desk.Decide(db,portfolio_id,JsonSerializer.Deserialize<Resolution>(review_json,ResearchBook.Json)!));}
         catch(JsonException ex){return Desk.J(new{error=ex.Message});}
     }
-    [McpServerTool(Name="get_market_candidates"),Description("Screen the latest US grouped closes relative to roughly 28 days ago. Without Polygon, screen public SEC year-over-year filings for growth and margin inflections or label local-only coverage. Include specific symbols as comma-separated tickers. No storage or orders.")]
+    [McpServerTool(Name="get_market_candidates"),Description("Screen the latest US grouped closes relative to roughly 28 days ago. Without Polygon, screen public SEC year-over-year filings for growth and margin inflections or show separate S&P annual fundamentals and local price coverage. Include specific symbols as comma-separated tickers. No storage or orders.")]
     public async Task<string> Screen(string symbols="",int limit=12)
     {
         using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(70));

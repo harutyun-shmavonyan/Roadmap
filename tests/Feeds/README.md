@@ -1,0 +1,9 @@
+# Public research feeds
+
+Run `dotnet run --project tests/Feeds` for offline checks. Add `-- --live` to fetch the six issuer files, the DataHub datasets S&P 500 annual financials CSV and SEC quarterly frames. Use `-- --postgres` with FEEDS_TEST_DATABASE pointing to a disposable empty PostgreSQL database to run migrations, fetch live data, and simulate a blocked SEC feed. This last test requires access to the SEC.
+
+The worker uses fixed URLs without private holdings or position sizes. MARKET_DATA_BACKGROUND=false disables it. Set MARKET_DATA_USER_AGENT to an identifying organization and contact address for SEC access. Each good snapshot is checked again after six hours. A failed check retries after one hour. Temporary server or network errors also get one short retry. A 403 does not trigger immediate retries. Check feeds in get_market_candidates and funds in get_book_analysis for the last successful download and errors.
+
+Quarterly results expire after seven days. The independent distribution of annual SEC financials expires after 14 days since download and excludes fiscal periods older than 550 days. Annual net margin rankings are a discovery aid only. They do not provide quarterly growth or fresh quotes. Local price history is returned separately when the quarterly screen expires.
+
+Fund data comes from the six issuer URLs in FundData.cs. Daily files expire after seven days, monthly Vanguard files after 65. Dated research notes are a fallback. Equity weights retain issuer rounding and exclude unidentified positions and non-equity residuals. Exposure is by security ticker, with qualified exchange suffixes retained. Multiple listings, ADRs and share classes are not merged. Percentages are relative to invested assets with known values. Unpriced holdings are identified separately. The default MCP response includes top 25, direct and overlapping symbols. Request full=true for all symbols. The combined account summary remains direct holdings only.

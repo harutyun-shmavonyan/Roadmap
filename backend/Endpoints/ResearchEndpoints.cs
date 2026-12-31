@@ -24,7 +24,7 @@ public static class ResearchEndpoints
         group.MapGet("/desk", async (Guid portfolio,RoadmapDbContext db) =>
             Results.Ok(await Desk.State(db,portfolio)));
         group.MapGet("/analysis", async (Guid portfolio,RoadmapDbContext db) =>
-            Results.Ok(await BookAnalysis.Calculate(db,portfolio)));
+            Results.Ok(await BookAnalysis.Calculate(db,portfolio,true)));
         group.MapGet("/metrics", async (Guid portfolio, RoadmapDbContext db) =>
             Results.Ok(await ResearchMetrics.Calculate(db, portfolio)));
         group.MapGet("/{id:guid}", async (Guid portfolio, Guid id, RoadmapDbContext db) =>

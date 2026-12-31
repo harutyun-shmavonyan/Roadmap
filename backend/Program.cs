@@ -81,6 +81,7 @@ builder.Services.AddSingleton<Roadmap.Api.Investing.FinnhubClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.PriceSheetClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.MarketData>();
 builder.Services.AddHostedService<Roadmap.Api.Investing.MarketDataService>();
+builder.Services.AddHostedService<Roadmap.Api.Research.PublicFeeds>();
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()

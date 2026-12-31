@@ -24,7 +24,7 @@ public static class BookAnalysis
         return new(a,b,xs.Length,Math.Round(xs.Zip(ys,(u,v)=>(u-mx)*(v-my)).Sum()/den,3));
     }
 
-    public static async Task<object> Calculate(RoadmapDbContext db, Guid id)
+    public static async Task<object> Calculate(RoadmapDbContext db, Guid id, bool full = false)
     {
         var p = await db.Portfolios.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
         if (p == null) return new { error = "Unknown portfolio." };
@@ -103,16 +103,35 @@ public static class BookAnalysis
         }
         var combined=new Dictionary<string,decimal>();
         var funds=new List<object>();
-        var overlap=new Dictionary<string,decimal>();
+        var cache=await PublicFeeds.Read(db);
+        var parts=new Dictionary<string,Dictionary<string,decimal>>();
+        var direct=new Dictionary<string,decimal>();
+        var unpriced=new List<string>();
         foreach(var pos in book.Positions)
         {
             var holding=pos.Instrument.Symbol;
-            var weights=research.FirstOrDefault(x=>x.Symbol==holding&&x.Job=="valuation"&&x.Note.Method=="fund")?.Note.Constituents;
-            if(weights==null)continue;
-            funds.Add(new {symbol=holding,covered=weights.Values.Sum()});
-            foreach(var (symbol,pct) in weights)
-                if(held.Contains(symbol))overlap[symbol]=overlap.GetValueOrDefault(symbol)+(pos.Weight??0)*pct/100;
+            if(pos.Weight is {} weight) direct[holding]=weight;
+            else unpriced.Add(holding);
+            var note=research.FirstOrDefault(x=>x.Symbol==holding && x.Job=="valuation" && x.Note.Method=="fund");
+            if(pos.Instrument.Type!="etf" && note==null) continue;
+            var saved=cache.GetValueOrDefault(holding);
+            var data=saved?.Payload==null?null:JsonSerializer.Deserialize<FundData>(saved.Payload);
+            var ageLimit=holding=="VOO"?65:7;
+            if(data?.AsOf<today.AddDays(-ageLimit)) data=null;
+            var manual=note?.Day>=today.AddDays(-ageLimit)?note.Note.Constituents:null;
+            var weights=data?.Weights ?? manual ?? new Dictionary<string,decimal>();
+            parts[holding]=weights;
+            funds.Add(new {
+                symbol=holding,covered=weights.Values.Sum(), constituents=weights.Count,
+                source=data!=null?FundData.Urls[holding]:manual!=null?"valuation note":"unavailable",
+                asOf=data?.AsOf, noteDay=data==null?note?.Day:null,
+                fetched=saved?.Fetched, failure=saved?.Failure
+            });
         }
+        var exposure=Exposure.Calculate(direct,parts);
+        var overlap=exposure.Where(x=>x.Indirect>0 && direct.ContainsKey(x.Symbol))
+            .ToDictionary(x=>x.Symbol,x=>x.Indirect);
+        var shown=full?exposure:exposure.Where((x,i)=>i<25 || x.Direct>0 || x.Funds>1).ToArray();
         var books=await db.Portfolios.AsNoTracking().Where(x=>x.BaseCurrency==book.BaseCurrency).ToListAsync();
         foreach(var item in books)
         {
@@ -124,6 +143,7 @@ public static class BookAnalysis
         }
         decimal capital=combined.Values.Sum();
         return new { measured, candidates = picks.Count, pairs = pairs.OrderByDescending(x => Math.Abs(x.R)),
+            exposure=shown, exposureCount=exposure.Length, unpriced,
             possible=held.Length*(held.Length-1)/2, funds,overlap,books=books.Count,
             combined=combined.OrderByDescending(x=>x.Value).Select(x=>new {symbol=x.Key,weight=Math.Round(x.Value*100/capital,2)}),
             actual=new {book.Summary.Realized,book.Summary.Unrealized,book.Summary.Dividends,book.Summary.Fees,book.Summary.Xirr,book.Summary.TotalGain},
