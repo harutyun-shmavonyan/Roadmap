@@ -83,7 +83,10 @@ public sealed class ExperienceMcpTools(RoadmapDbContext db, IHttpClientFactory h
     [McpServerTool(Name = "create_experience"), Description(
         "Add an experience — something planned, or something already had. Only the title is required: " +
         "a plan is worth saving the moment it exists, long before it has a place, date or picture. Dates " +
-        "are yyyy-MM-dd; an end date needs a start date and cannot precede it. description_md is Markdown. " +
+        "are yyyy-MM-dd; an end date needs a start date and cannot precede it. A plan is scheduled for a " +
+        "week, not a day of it: give it the week as its period (start_date = the Monday, or the sprint's " +
+        "first day in a clipped week; end_date = the Sunday) and it shows on every day of that week. " +
+        "description_md is Markdown. " +
         "The category says what kind of thing it is (one); tags say everything else (up to " +
         "20 — take them from list_experience_tags with this category, reusing what its experiences already carry). " +
         "Pictures are added afterwards with add_experience_image or add_experience_image_from_url.")]
@@ -127,7 +130,9 @@ public sealed class ExperienceMcpTools(RoadmapDbContext db, IHttpClientFactory h
         "Change an experience. PATCH semantics: an argument you leave out keeps what is stored; an empty " +
         "string clears that field (category, location, a date, the description). The title cannot be " +
         "cleared. Dates are yyyy-MM-dd and are checked together, so moving only the start past the stored " +
-        "end is refused. tags REPLACES the whole list when given — pass the full set you want, or [] to " +
+        "end is refused. To schedule a plan, give it its week as the period (start_date = the Monday, or " +
+        "the sprint's first day in a clipped week; end_date = the Sunday) — plans belong to a week, not a " +
+        "day, and show on every day of it. tags REPLACES the whole list when given — pass the full set you want, or [] to " +
         "clear; leave it out to keep the tags as they are.")]
     public async Task<string> UpdateExperience(
         [Description("Experience UUID")] Guid experience_id,

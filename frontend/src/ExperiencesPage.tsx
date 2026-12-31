@@ -183,8 +183,8 @@ function TagInput({ value, onChange, known, scope }: {
 
 function Card({ x, onOpen, onTag, scheduleAction }: {
   x: ExperienceDto; onOpen: () => void; onTag: (t: string) => void;
-  /** Schedule mode (opened from the sprint modal): the card's own button to date it into the week. */
-  scheduleAction?: { label: string; inWeek: boolean; onClick: () => void };
+  /** Schedule mode (opened from the sprint modal): the card's own button to put it in the week, or take it out. */
+  scheduleAction?: ScheduleAction;
 }) {
   const cover = usePicture(x.images[0]?.id);
   const date = when(x.startDate, x.endDate);
@@ -216,9 +216,13 @@ function Card({ x, onOpen, onTag, scheduleAction }: {
         {x.tags.length > 0 && <div style={{ marginTop: 3 }}><Tags tags={x.tags} onPick={onTag} /></div>}
         {scheduleAction && (
           scheduleAction.inWeek
-            ? <div className="xp-sched-in" style={{ position: 'relative', zIndex: 1, marginTop: 6, fontSize: 12, fontWeight: 600, color: 'var(--success)' }}>✓ In this week</div>
+            ? <div className="xp-sched-in" style={{ position: 'relative', zIndex: 1, marginTop: 6, display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, fontWeight: 600, color: 'var(--success)' }}>
+                ✓ In this week
+                <button type="button" className="btn-ghost" style={{ fontSize: 12, color: 'var(--text-secondary)' }}
+                  disabled={scheduleAction.busy} onClick={scheduleAction.onRemove}>Remove</button>
+              </div>
             : <button type="button" className="btn btn-sm btn-accent" style={{ position: 'relative', zIndex: 1, marginTop: 6, justifySelf: 'start' }}
-                onClick={scheduleAction.onClick}><CalendarIcon ink="var(--accent)" tone="#fff" /> {scheduleAction.label}</button>
+                disabled={scheduleAction.busy} onClick={scheduleAction.onClick}><CalendarIcon ink="var(--accent)" tone="#fff" /> {scheduleAction.label}</button>
         )}
       </div>
     </div>
@@ -307,7 +311,7 @@ function GalleryItem({ img, cover, onCaption, onCover, onRemove }: {
 function Detail({ x, onClose, onEdit, onChanged, onDeleted, onTag, scheduleAction }: {
   x: ExperienceDto; onClose: () => void; onEdit: () => void;
   onChanged: (next: ExperienceDto) => void; onDeleted: () => void; onTag: (t: string) => void;
-  scheduleAction?: { label: string; inWeek: boolean; onClick: () => void };
+  scheduleAction?: ScheduleAction;
 }) {
   const [busy, setBusy] = useState(false);
   const date = when(x.startDate, x.endDate);
@@ -355,7 +359,7 @@ function Detail({ x, onClose, onEdit, onChanged, onDeleted, onTag, scheduleActio
             <button className="btn btn-sm" onClick={onClose}>Close</button>
             <button className="btn btn-sm" onClick={onEdit}>Edit</button>
             {scheduleAction && !scheduleAction.inWeek && x.status === 'planned' &&
-              <button className="btn btn-sm btn-accent" onClick={scheduleAction.onClick}><CalendarIcon ink="var(--accent)" tone="#fff" /> {scheduleAction.label}</button>}
+              <button className="btn btn-sm btn-accent" disabled={scheduleAction.busy} onClick={scheduleAction.onClick}><CalendarIcon ink="var(--accent)" tone="#fff" /> {scheduleAction.label}</button>}
             <button className={`btn btn-sm ${x.status === 'planned' ? 'btn-accent' : ''}`} disabled={busy} onClick={flip}>
               {x.status === 'planned' ? '✓ Mark done' : 'Back to planned'}
             </button>
@@ -386,7 +390,8 @@ export function buildTagsByCategory(items: ExperienceDto[]): Map<string, string[
 /** yyyy-MM-dd shifted by whole days (local calendar). */
 /**
  * The experience form — the tab's own, also opened from the sprint modal to schedule experiences.
- * `initialPeriod` pre-fills From and To (To stays blank for a single day).
+ * `initialPeriod` pre-fills From and To (To stays blank for a single day) — schedule mode passes
+ * the week, so a new experience made there belongs to that week.
  */
 export function ExperienceForm({ x, tagsByCategory, onCancel, onSaved, initialPeriod }: {
   x: ExperienceDto | null; tagsByCategory: Map<string, string[]>;
@@ -513,20 +518,21 @@ export function ExperienceForm({ x, tagsByCategory, onCancel, onSaved, initialPe
 type Filter = 'all' | ExperienceStatus;
 
 /**
- * Schedule mode: the whole tab opened from the sprint modal for one week of a draft sprint. A
- * From–To period sits on top, the whole week by default; "+ New experience" and "Schedule" (calendar
- * icon, on every planned card and its detail view) open the form with that period set. Every save, status flip or
- * delete calls `onChanged` so the sprint modal's week counts follow.
+ * Schedule mode: the whole tab opened from the sprint modal for one week of a draft sprint. An
+ * experience is scheduled for the week, never for a day of it (the user's call, 2026-12-31), so
+ * there is nothing to pick: "Add to this week" (calendar icon, on every planned card and its detail
+ * view) sets the week as its period in one click, "Remove" takes it back out (undated), and
+ * "+ New experience" opens the form with the week filled in. Every save, status flip or delete calls
+ * `onChanged` so the sprint modal's week counts follow.
  */
 interface Period { from: string; to: string; }
 export interface ExperienceScheduleMode { from: string; to: string; onChanged: () => void; onClose: () => void; }
+interface ScheduleAction { label: string; inWeek: boolean; busy: boolean; onClick: () => void; onRemove: () => void; }
 
 const isoToday = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-/** "24–30 Nov" — a period without its year, for a button. */
-const shortPeriod = (p: Period) => (when(p.from, p.to) ?? '').replace(/ \d{4}/g, '');
 const shortDay = (iso: string) =>
   new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
@@ -534,8 +540,9 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
   const [items, setItems] = useState<ExperienceDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>(schedule ? 'planned' : 'all');
-  const [period, setPeriod] = useState<Period>({ from: schedule?.from ?? '', to: schedule?.to ?? '' });
   const [formPeriod, setFormPeriod] = useState<Period | undefined>(undefined);
+  const [scheduling, setScheduling] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -587,9 +594,23 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
   };
 
   const inWeek = (x: ExperienceDto) => !!schedule && !!x.startDate && x.startDate >= schedule.from && x.startDate <= schedule.to;
-  const scheduleActionFor = (x: ExperienceDto) => schedule && x.status === 'planned'
-    ? { label: `Schedule ${shortPeriod(period)}`, inWeek: inWeek(x),
-        onClick: () => { setOpen(null); setFormPeriod(period); setEditing(x); } }
+  // The week is the period: its first day to its last (a one-day stub has no end). PUT replaces
+  // the whole experience, so everything else is sent back as it is.
+  const setWeek = async (x: ExperienceDto, week: Period | null) => {
+    setScheduling(x.id); setScheduleError(null);
+    try {
+      replace(await api.updateExperience(x.id, {
+        title: x.title, category: x.category, tags: x.tags, status: x.status, location: x.location,
+        startDate: week?.from ?? null, endDate: week && week.to > week.from ? week.to : null,
+        descriptionMd: x.descriptionMd,
+      }));
+    } catch (e) { setScheduleError(`${x.title}: ${(e as Error).message ?? e}`); }
+    finally { setScheduling(null); }
+  };
+  const scheduleActionFor = (x: ExperienceDto): ScheduleAction | undefined => schedule && x.status === 'planned'
+    ? { label: x.startDate ? 'Move to this week' : 'Add to this week', inWeek: inWeek(x), busy: scheduling === x.id,
+        onClick: () => { setOpen(null); setWeek(x, { from: schedule.from, to: schedule.to }); },
+        onRemove: () => setWeek(x, null) }
     : undefined;
   const weekCount = schedule ? (items ?? []).filter(inWeek).length : 0;
 
@@ -610,25 +631,18 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
               </div>
             )}
           </div>
-          <button className="btn btn-accent" onClick={() => { setFormPeriod(schedule ? period : undefined); setEditing('new'); }}>+ New experience</button>
+          <button className="btn btn-accent" onClick={() => { setFormPeriod(schedule ? { from: schedule.from, to: schedule.to } : undefined); setEditing('new'); }}>+ New experience</button>
           {schedule && <button className="btn" onClick={schedule.onClose}>Close</button>}
         </div>
 
         {schedule && (
           <div className="xp-sched-bar">
             <div style={{ minWidth: 0 }}>
-              <div>Scheduling for <strong>{shortDay(schedule.from)} – {shortDay(schedule.to)}</strong></div>
-              <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{weekCount} in this week</div>
-            </div>
-            <span style={{ flex: 1 }} />
-            <div role="group" aria-label="Period" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input type="date" aria-label="From" value={period.from} min={schedule.from} max={schedule.to}
-                onChange={e => { const v = e.target.value; if (v) setPeriod(p => ({ from: v, to: p.to < v ? v : p.to })); }}
-                style={{ width: 'auto', minWidth: 0, margin: 0, padding: '6px 8px' }} />
-              –
-              <input type="date" aria-label="To" value={period.to} min={period.from} max={schedule.to}
-                onChange={e => { const v = e.target.value; if (v) setPeriod(p => ({ ...p, to: v })); }}
-                style={{ width: 'auto', minWidth: 0, margin: 0, padding: '6px 8px' }} />
+              <div>Scheduling for the week <strong>{shortDay(schedule.from)} – {shortDay(schedule.to)}</strong></div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
+                {weekCount} in this week · no day to pick — each one shows on every day of the week
+              </div>
+              {scheduleError && <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, marginTop: 4 }}>{scheduleError}</div>}
             </div>
           </div>
         )}

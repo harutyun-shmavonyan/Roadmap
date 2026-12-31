@@ -5,10 +5,14 @@ import type { ExperienceDto, SprintExperienceRef, SprintExperienceSchedule, Spri
 import { api } from './api';
 import { CategoryIcon, ExperiencesIcon, NetworkIcon, PersonIcon, StatusMark } from './ExperienceIcons';
 
-// The experiences schedule a sprint carries: at least 2 dated experiences in each Monday–Sunday
-// week (a clipped week owes its share, rounded up). Start Sprint is refused until every week has
-// them; Performance and the week view show how many were actually had. The rows themselves live
-// in the Experiences tab — this only reads them, and the sprint modal can add a missing plan.
+// The experiences schedule a sprint carries: at least 2 experiences in each Monday–Sunday week (a
+// clipped week owes its share, rounded up). Start Sprint is refused until every week has them;
+// Performance and the week view show how many were actually had. The rows themselves live in the
+// Experiences tab — this only reads them, and the sprint modal can add a missing plan.
+//
+// An experience belongs to a week, not to a day of it (the user's call, 2026-12-31): the week is
+// the one its start date falls in, scheduling sets the whole week as its period, every day page of
+// that week shows it, and it reads as missed only once the week is over.
 
 /** What a done experience earns its sprint — SprintExperiences.PointsPerDone on the server. */
 const POINTS_PER_DONE = 5;
@@ -35,6 +39,23 @@ export const fmtDay = (iso: string) => {
 /** When an experience is: its day, or its whole period ("Nov 24 – 30"). */
 const fmtWhen = (e: SprintExperienceRef) => e.endDate && e.endDate > e.date ? fmtRange(e.date, e.endDate) : fmtDay(e.date);
 
+/** yyyy-MM-dd shifted by whole days (local calendar). */
+const addDays = (iso: string, n: number) => {
+  const d = new Date(iso + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** The Monday of the Monday–Sunday week a day is in — SprintExperiences.MondayOf on the server. */
+export const mondayOf = (iso: string) => addDays(iso, -((new Date(iso + 'T00:00:00').getDay() + 6) % 7));
+
+/**
+ * What a week's list says next to one of its rows. An experience belongs to the week, so one that
+ * lies inside it says nothing; only a period running past the week (a trip) is spelled out.
+ * A person to meet keeps the day — that one is a date.
+ */
+const whenInWeek = (e: SprintExperienceRef, w: SprintExperienceWeek, kind: ScheduleKind) =>
+  kind === 'network' ? fmtWhen(e) : (e.endDate ?? e.date) > w.to ? fmtRange(e.date, e.endDate!) : '';
+
 /** done of required, with how many are scheduled — the colour says whether the week's minimum is met. */
 export function WeekCount({ w, mode, doneWord = 'done' }: { w: SprintExperienceWeek; mode: 'schedule' | 'done'; doneWord?: string }) {
   const ended = w.to < todayIso();
@@ -54,7 +75,7 @@ export function WeekCount({ w, mode, doneWord = 'done' }: { w: SprintExperienceW
 /** The two sprint schedules share one shape; these are the words and extras that differ. */
 export type ScheduleKind = 'experiences' | 'network';
 const KIND = {
-  experiences: { title: 'Experiences', doneWord: 'done', empty: 'No experiences scheduled this week.', points: true, doneTitle: 'Done', missedTitle: 'Date passed — not marked done' },
+  experiences: { title: 'Experiences', doneWord: 'done', empty: 'No experiences scheduled this week.', points: true, doneTitle: 'Done', missedTitle: 'Week over — not marked done' },
   network: { title: 'Network', doneWord: 'met', empty: 'Nobody to meet this week.', points: false, doneTitle: 'Met', missedTitle: 'Date passed — task not completed' },
 } as const;
 
@@ -71,7 +92,11 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {w.experiences.map(e => {
         const done = e.status === 'done';
-        const missed = !done && (e.endDate ?? e.date) < today; // a period is missed once it is over
+        // A person to meet is missed once the day passes; an experience has the whole week (and a
+        // period running past the week has until it is over).
+        const last = e.endDate ?? e.date;
+        const missed = !done && (kind === 'network' || last > w.to ? last : w.to) < today;
+        const whenLabel = whenInWeek(e, w, kind);
         return (
           <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
             background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', fontSize: 14 }}>
@@ -79,7 +104,7 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
             <span style={{ flex: 1, minWidth: 0, color: missed ? 'var(--text-muted)' : undefined }}>{e.title}</span>
             {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)', border: '1px solid var(--border-subtle)', borderRadius: 4, padding: '1px 6px' }}>{e.category}</span>}
             {done && K.points && <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>+{POINTS_PER_DONE}pt</span>}
-            <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtWhen(e)}</span>
+            {whenLabel && <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{whenLabel}</span>}
             <StatusMark state={done ? 'done' : missed ? 'missed' : 'planned'} title={done ? K.doneTitle : missed ? K.missedTitle : 'Planned'} />
           </div>
         );
@@ -137,16 +162,23 @@ export function WeekExperiencesSection({ week, kind = 'experiences' }: { week: S
 }
 
 /**
- * Day page: the experiences on this day — dated to it, or whose period covers it. The box marks one
- * done (or back to planned), the title opens the experience form. Shown with or without a sprint.
+ * Day page: every experience of this day's week — the same cards on each of its seven days, because
+ * an experience is scheduled for a week, not for a day of it. A period that began in an earlier
+ * week (a trip) is shown on the days it covers. The box marks one done (or back to planned), the
+ * title opens the experience form. Shown with or without a sprint.
  */
 export function DayExperiences({ all, date, onChanged }: { all: ExperienceDto[]; date: string; onChanged: () => Promise<void> | void }) {
   const [editing, setEditing] = useState<ExperienceDto | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const tagsByCategory = useMemo(() => buildTagsByCategory(all), [all]);
+  const monday = mondayOf(date);
+  const sunday = addDays(monday, 6);
   const today = all
-    .filter(x => x.startDate && x.startDate <= date && (x.endDate ?? x.startDate) >= date)
+    .filter(x => x.startDate && (
+      (x.startDate >= monday && x.startDate <= sunday)                 // this week's
+      || (x.startDate < monday && (x.endDate ?? x.startDate) >= date)  // or still running from an earlier one
+    ))
     .sort((a, b) => a.startDate!.localeCompare(b.startDate!) || a.createdAt.localeCompare(b.createdAt));
 
   const toggle = async (x: ExperienceDto) => {
@@ -172,7 +204,8 @@ export function DayExperiences({ all, date, onChanged }: { all: ExperienceDto[];
               {x.title}
             </button>
             <span className="task-meta">
-              {x.endDate && x.endDate > x.startDate! ? `${fmtRange(x.startDate!, x.endDate)} · ` : ''}{POINTS_PER_DONE}pt
+              {x.startDate! < monday || (x.endDate ?? x.startDate!) > sunday
+                ? fmtRange(x.startDate!, x.endDate ?? x.startDate!) : 'This week'} · {POINTS_PER_DONE}pt
             </span>
           </div>
         );
@@ -188,10 +221,10 @@ export function DayExperiences({ all, date, onChanged }: { all: ExperienceDto[];
 }
 
 /**
- * Sprint modal, draft sprint: what Start needs, week by week. Each week lists the experiences
- * dated in it (click one to edit it in the Experiences tab's own form). "+ Add" opens the whole
- * Experiences tab over the sprint modal in schedule mode for that week — the same cards, filters,
- * detail view and form, plus a period (the whole week by default) and "Schedule" (calendar icon) on every planned card.
+ * Sprint modal, draft sprint: what Start needs, week by week. Each week lists its experiences
+ * (click one to edit it in the Experiences tab's own form). "+ Add" opens the whole Experiences tab
+ * over the sprint modal in schedule mode for that week — the same cards, filters, detail view and
+ * form, plus "Add to this week" (calendar icon) on every planned card. There is no day to pick.
  */
 export function SprintExperiencesChecklist({ schedule, onAdded, hideHeader }: { schedule: SprintExperienceSchedule; onAdded: () => void; hideHeader?: boolean }) {
   const [all, setAll] = useState<ExperienceDto[] | null>(null);
@@ -235,7 +268,7 @@ export function SprintExperiencesChecklist({ schedule, onAdded, hideHeader }: { 
                   <span style={{ width: 14, color: e.status === 'done' ? 'var(--success)' : 'var(--text-muted)' }}>{e.status === 'done' ? '✓' : '○'}</span>
                   <span style={{ flex: 1, minWidth: 0 }}>{e.title}</span>
                   {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{e.category}</span>}
-                  <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{fmtWhen(e)}</span>
+                  {whenInWeek(e, w, 'experiences') && <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{whenInWeek(e, w, 'experiences')}</span>}
                 </button>
               ))}
             </div>

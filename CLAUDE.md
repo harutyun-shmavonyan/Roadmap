@@ -758,11 +758,28 @@ Experiences tab live, and REST Start, MCP `start_sprint` (refusal lists the shor
 draft sprint's weeks with the experiences dated in each, disables ▶ Start until they are met, and its
 "+ Add" opens **the whole Experiences tab** over the sprint modal (`ExperiencesPage` with its
 `schedule` prop — `ExperienceScheduleMode`: the week's from/to, `onChanged`, `onClose`): the same cards,
-filters, detail view and form, filtered to Planned by default, plus a From–To period in a banner
-that **defaults to the whole week** (2026-12-25, the user's call; clipped to the sprint), "+ New experience" with
-that period, and "📅 Schedule <period>" on every planned card and its detail view (opens `ExperienceForm` with
-`initialPeriod`). It still counts, and earns, on its start date; it reads as missed only once its end date passes; cards already in the week
-say so. Every save, flip or delete calls `onChanged`, so the sprint modal's counts follow. A week's listed
+filters, detail view and form, filtered to Planned by default, plus a banner naming the week,
+"+ New experience" with the week filled in (`initialPeriod`), and "📅 Add to this week" on every planned card
+and its detail view ("Move to this week" when it is dated elsewhere); cards already in the week say so and carry
+"Remove" (back to undated). Every save, flip or delete calls `onChanged`, so the sprint modal's counts follow.
+
+**An experience belongs to a week, not to a day of it** (2026-12-31, the user's call: "attached to the week not
+to specific days… every day to show all experiences"; it replaces the From–To period picker of 2026-12-25).
+- **The week is the one the start date falls in** — the rule `SprintExperiences` always counted by, so the
+  backend did not change. No new column: scheduling writes the week as the period (start = the week's first
+  day, clipped to the sprint; end = its last; a one-day stub has no end), in one click through the ordinary PUT
+  (`setWeek` in `ExperiencesPage.tsx`). There is no day to pick anywhere in schedule mode.
+- **Every day page of the week shows all of the week's experiences** (`DayExperiences`): start date inside the
+  day's Monday–Sunday week, whatever day it carries — so the rows dated to one day or two before this change
+  needed no conversion — plus a period that began in an earlier week on the days it still covers (a trip). A done
+  one stays, ticked, on all seven days. The card says "This week", or the period when it reaches outside the week.
+- **Missed = the week is over** (`ExperienceList`), not the day: `max(end date, the week's last day) < today`.
+  Week lists (Performance, the week view, the draft card) show no day beside an experience inside its week,
+  only a period that runs past it. A person to meet (Network) is still a date and is unchanged.
+- It still counts, and earns its points, on its **start date** — for a week-scheduled one that is the week's
+  first day, whichever day it was ticked on. Moving the points to the day of the tick needs a done date stored
+  (there is none); not done, the user has not asked.
+- MCP: `create_experience` / `update_experience` say to schedule a plan by giving it the week as its period. A week's listed
 experience opens `ExperienceForm` to edit. Both are portals over the sprint modal (`SprintExperiences.tsx`). Already-started sprints are not affected by the rule.
 
 **A done experience earns 5 points** (`SprintExperiences.PointsPerDone`, mirrored by `POINTS_PER_DONE`
@@ -771,8 +788,9 @@ tasks and custom logs, so it moves Performance's earned total, daily points and 
 schedule DTOs carry `earnedPoints`. Like completed tasks, it is not added to the day view's Earned
 figure.
 
-**Day page (2026-12-25, the user's ask):** `DayExperiences` shows a row of cards above the day's tasks for every
-experience whose date or period covers the day — tick for done, click the title for the form; no sprint needed.
+**Day page (2026-12-25, the user's ask; by week since 2026-12-31):** `DayExperiences` shows a row of cards above
+the day's tasks for every experience of the day's week (see above) — tick for done, click the title for the form;
+no sprint needed.
 Icons for these surfaces (a tile per category, section tiles, status marks) are in `ExperienceIcons.tsx`; a new
 category needs a glyph there, or it falls back to Misc's.
 

@@ -62,7 +62,7 @@ export type SprintScoringMode = 'Fixed' | 'Weighted';
 export interface SprintDto { id: string; name: string; startDate: string; endDate: string; isOpen: boolean; isStarted: boolean; relaxDays: string | null; scoringMode: SprintScoringMode; }
 export interface WorkLogDto { id: string; nodeId: string; nodeTitle: string; date: string; amount: number; unit: string | null; note: string | null; }
 
-/** The experiences a sprint must carry — at least `perWeek` dated in each Monday–Sunday week (SprintExperiences on the server). */
+/** The experiences a sprint must carry — at least `perWeek` in each Monday–Sunday week; one belongs to the week its start date falls in, not to a day (SprintExperiences on the server). */
 export interface SprintExperienceRef { id: string; title: string; category: string | null; status: 'planned' | 'done'; date: string; /** Last day of a period; null for a single day. */ endDate?: string | null; }
 export interface SprintExperienceWeek {
   weekStart: string; from: string; to: string; days: number;

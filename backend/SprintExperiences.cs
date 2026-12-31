@@ -15,6 +15,11 @@ namespace Roadmap.Api;
 /// owes 2 and a 1–3 day stub owes 1. An experience counts in the week of its start date; status
 /// <c>done</c> is "had", <c>planned</c> is "scheduled but not had yet".
 ///
+/// An experience belongs to a week, not to a day of it (the user's call, 2026-12-31). Scheduling
+/// sets the week as its period — start date = the week's first day, end date = its last — and the
+/// day page shows a week's experiences on every one of its days. Nothing here changed for that:
+/// the week was already the one the start date falls in.
+///
 /// Experiences are global, not roadmap-scoped, so every roadmap's sprints read the same list.
 /// Nothing is stored: the schedule is read live from the Experiences tab, so a plan added, moved
 /// or ticked done there shows up here at once. REST start, MCP <c>start_sprint</c>, Performance,
@@ -85,7 +90,7 @@ public static class SprintExperiences
         if (s.Ready) return null;
         var short_ = s.Weeks.Where(w => !w.Met)
             .Select(w => $"{w.From}–{w.To}: {w.Scheduled} of {w.Required}");
-        return $"Schedule experiences before starting the sprint — at least {PerWeek} a week, dated in the " +
-               $"Experiences tab. Short: {string.Join("; ", short_)}.";
+        return $"Schedule experiences before starting the sprint — at least {PerWeek} in each week (a week's " +
+               $"experience has its start date in that week; no particular day). Short: {string.Join("; ", short_)}.";
     }
 }
