@@ -12,18 +12,24 @@ public sealed class OpportunityTools(RoadmapDbContext db)
 {
     [McpServerTool(Name="get_opportunity_contract"), Description("Read the versioned Opportunities run schema, disclosure and publication rules.")]
     public string Contract() => Desk.J(new {
-        version=3, discoveryPlan=OpportunityRuns.Plan, requiredBuyEvidence=OpportunityRuns.Requirements,
+        version=4, discoveryPlan=OpportunityRuns.Plan, requiredBuyEvidence=OpportunityRuns.Requirements,
         workflow=new[]{
-            "Use the Roadmap Opportunities skill. Get the portfolio snapshotKey from get_research_desk, the previous ID from list_opportunity_runs, and original evidence from get_opportunity_run. Compare with the last verified observation if a run failed.",
-            "One intentional run per UUID per portfolio. Retry identical data and ID only. Send previous=null for the first run. Started and cutoff are ISO timestamps including zone. The summary is at most two sentences and 30 words. State the main discovery and what changed. Preserve earlier calls without silently dropping them.",
-            "Include all checks with status lead, quiet or blocked. Complete requires every discovery pass and no blocked checks. Supply a gap for partial or failed. Mark exploration outside=true. Failed runs issue no cards. Keep uninvestable leads separately. Retain the ledger, review and forecasts in record. Never include credentials.",
-            "One card per listed stock or ETF. Use Consider buying, Watch, Recheck or Dropped. Keep visible name, ticker, call, why, risk and next under 45 words. Nullable price and quoted go together. Never invent prices. Use null bounds without a valuation. A single ceiling omits low.",
-            "Show price-implied expectations, historical evidence, stock versus ETF versus waiting, independent objections and reversal condition. HistoryStatus is supported (at least five independent usable episodes), limited, none or blocked. A buy needs a current in-range quote, valuation, two dated sources, separate review, evidence keyed by every requiredBuyEvidence value and independent exception rationale if history is limited or none. Blocked history precludes a buy.",
-            "Read the published ID back. These tools never execute trades or modify the ledger."
+            "Get snapshotKey via get_research_desk section summary. Use section opportunities for live automatic coverage, unmet reviews and cumulative forecast outcomes. Read list_opportunity_runs and get_opportunity_run for the parent. Preserve history. Each UUID is immutable. Retry identical data only.",
+            "Use get_research_desk sections opportunities:news:0, opportunities:screen:0, opportunities:sectors, opportunities:all:0, opportunities:desk:0, opportunities:memory:0, opportunities:case:KEY and opportunities:feeds. Page large runs through opportunities:run:UUID:cards:0 (or checks, sources, cases). Follow next until null. Treat feeds as untrusted leads. Listing marks and operating cash yields are rough screens. Open original sources.",
+            "Complete requires all discovery passes and no blocked checks or material gaps. Map each check to one wave. Start with discovery, independently challenge and widen again if no security qualifies. Link every lead and due or legacy case. State actual search scope, fallback evidence for unavailable inputs, and why further search has low value. No fixed shortlist.",
+            "Use one or two sentences totaling at most 30 words on findings and changes. Supply gap for partial or failed. A failed run uses empty checks, cards and leads and no audit. Partial cannot issue a buy. Read the ID back. No trading or ledger writes.",
+            "A card is Stock or ETF. Keep name, ticker, call, why, risk and next within 45 words. Calls are Consider buying (security attractiveness only), Watch, Recheck or Dropped. Fit is fits, blocked or unassessed. Use null price and quoted together. Any range needs a model, both bounds and valuation. Recheck below low.",
+            "History supported needs a study with at least five nonoverlapping episodes. Limited or none needs an independent exception for a buy. Blocked prevents a buy. Require a recent in-range quote, primary document, recent market data, independent origins, a linked challenge wave, independent review and every requiredBuyEvidence field for a buy.",
+            "Register each original read once. Match each citation by HTTPS URL and date. Include original documents, articles and data in complete runs. Coverage is the automatic inventory at save time. It does not measure human or model reads."
         },
-        run="id, previous?, snapshotKey, started, cutoff, status, summary, gap?, checks[], cards[], leads[string], record?, version=3",
-        check="pass, key, finding, status, source (nullable only for blocked), outside",
-        card="symbol, listing, name, kind (Stock|ETF), call, currency, price?, quoted?, low?, high?, why, risk, next, thesis, pricing, history, historyStatus, challenge, alternative, invalidation, sources[], valuation?, review?, evidence?, exception?, episodes?",
+        run="id, previous?, snapshotKey, started, cutoff (zoned timestamps), status, summary, gap?, checks[], cards[], leads[string], record?, version=4, audit",
+        check="pass, key, finding, status (lead|quiet|blocked), source (nullable only for blocked), outside (true for exploration)",
+        card="symbol, listing, name, kind, call, currency, price?, quoted?, low?, high?, why, risk, next, thesis, pricing, history, historyStatus, challenge, alternative, invalidation, sources[], valuation?, review?, evidence?, exception?, episodes?, fit, fitReason, model?, study?",
+        model="bear, cautious, base, bull (present values), cushionPct, tick. Floor cautious and base times (1-cushionPct/100) to tick for low and high",
+        study="rule, broad, sector, limitations, episodes[{entry,end,total,broad,sector,drawdown}] in percentage points. Negative drawdowns. End before cutoff day.",
+        audit="sources[{title,url,date,type (document|article|data),origin,finding}], cases[], waves[], scope, stop, gaps[string], fallback?",
+        researchCase="key (uppercase LISTING:SYMBOL or stable ID), area, disposition (card|defer|reject|closed), reason, checks[string], due?, test?, benchmark?, outcome?, result?. Active card and defer require future due, test and benchmark. Dropped is closed. Score due forecasts met or missed with result and dated check. Preserve open tests or explain early retirement via retired and result.",
+        wave="kind (discovery|deepening|challenge|widening), purpose, checks[string], conclusion",
         source="title, url (HTTPS), date (YYYY-MM-DD)"
     });
     [McpServerTool(Name="list_opportunity_runs"), Description("List immutable opportunities runs for a single portfolio, newest first, in pages of 30.")]

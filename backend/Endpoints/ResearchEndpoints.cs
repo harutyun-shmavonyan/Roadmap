@@ -24,6 +24,8 @@ public static class ResearchEndpoints
         });
         group.MapGet("/opportunities", async (Guid portfolio, RoadmapDbContext db, int offset = 0) =>
             Results.Ok(await OpportunityRuns.List(db,portfolio,offset)));
+        group.MapGet("/opportunities/intake", async (Guid portfolio, RoadmapDbContext db) =>
+            Results.Ok(await OpportunityIntake.Section(db,portfolio,"opportunities")));
         group.MapGet("/opportunities/{id:guid}", async (Guid portfolio, Guid id, RoadmapDbContext db) =>
             await OpportunityRuns.Detail(db,portfolio,id) is {} run ? Results.Ok(run) : Results.NotFound());
         group.MapPost("/opportunities", async (Guid portfolio, RoadmapDbContext db, JsonElement body) =>

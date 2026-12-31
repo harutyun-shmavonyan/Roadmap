@@ -27,8 +27,10 @@ public sealed class ResearchDeskTools(RoadmapDbContext db, PolygonClient prices,
         submission=new Submission("snapshotKey",Desk.Day,"fundamentals","v1",[new Note("SYMBOL","Evidence","Downside","Falsifier",[new Citation("Release","https://example.org",Desk.Day)])]),
         committee=new Resolution("snapshotKey",Desk.Day,"v1","Headline","Summary","Macro","Risk",[],[new Citation("Release","https://example.org",Desk.Day)],[new Verdict("SYMBOL","review","normal","Explain the recommendation","Capital alternative","Time frame")])
     });
-    [McpServerTool(Name="get_research_desk"),Description("Portfolio coverage, due work, source trail and most recent committee. section summary, a ticker or job, omit for all.")]
-    public async Task<string> State(Guid portfolio_id,string? section=null) => Desk.J(await Desk.State(db,portfolio_id,section));
+    [McpServerTool(Name="get_research_desk"),Description("Portfolio coverage, due work, source trail and most recent committee. section summary, a ticker or job, opportunities for live discovery, omit for all.")]
+    public async Task<string> State(Guid portfolio_id,string? section=null) =>
+        Desk.J(section?.Split(':')[0]=="opportunities" ? await OpportunityIntake.Section(db,portfolio_id,section)
+            : await Desk.State(db,portfolio_id,section));
     [McpServerTool(Name="get_book_analysis"),Description("All eligible pairs, fund sources and coverage, direct plus ETF exposure by ticker (top 25, direct stocks and overlaps, full=true for all), same-base combined holdings and paper outcomes. Data quality varies.")]
     public async Task<string> Metrics(Guid portfolio_id,bool full=false) => Desk.J(await BookAnalysis.Calculate(db,portfolio_id,full));
     [McpServerTool(Name="submit_research_work"),Description("Append one job batch to the private research queue. Use get_desk_contract. No positions or prices are changed.")]

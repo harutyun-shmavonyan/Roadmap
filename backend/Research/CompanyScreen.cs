@@ -73,7 +73,7 @@ public static class CompanyScreen
 
     // Free secondary distribution of SEC annual fundamentals. Distinct period and universe.
     public const string AnnualUrl="https://raw.githubusercontent.com/datasets/s-and-p-500-companies-financials/main/data/constituents-financials.csv";
-    public record AnnualRow(string Symbol, DateOnly End, DateOnly Filed, decimal Revenue, decimal Margin);
+    public record AnnualRow(string Symbol, DateOnly End, DateOnly Filed, decimal Revenue, decimal Margin, decimal? OperatingCash=null, decimal? Shares=null);
     public static string Annual(byte[] bytes)
     {
         using var rows=FundData.Csv(bytes).GetEnumerator();
@@ -82,6 +82,9 @@ public static class CompanyScreen
         int Index(string name) => Array.IndexOf(header,name) is >=0 and var i ? i : throw new InvalidDataException();
         int symbol=Index("Symbol"), end=Index("Fiscal Year End"), filed=Index("10-K Filed"),
             sales=Index("Revenue"), profit=Index("Net Income");
+        int cash=Array.IndexOf(header,"Operating Cash Flow"),shares=Array.IndexOf(header,"Diluted Shares");
+        static decimal? Optional(string[] row,int i)=>i>=0&&decimal.TryParse(row[i],System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture,out var v)?v:null;
         var eligible=new Dictionary<string,AnnualRow>();
         int universe=0;
         while(rows.MoveNext())
@@ -93,7 +96,7 @@ public static class CompanyScreen
                 period<Desk.Day.AddDays(-550) || !decimal.TryParse(r[sales],out var revenue) || revenue<50_000_000 ||
                 !decimal.TryParse(r[profit],out var income) || Math.Abs(income)>revenue) continue;
             var ticker=r[symbol].Replace('-','.');
-            if(Desk.Ticker(ticker)) eligible[ticker]=new(ticker,period,day,revenue,Math.Round(income/revenue*100,2));
+            if(Desk.Ticker(ticker)) eligible[ticker]=new(ticker,period,day,revenue,Math.Round(income/revenue*100,2),Optional(r,cash),Optional(r,shares));
         }
         if(universe<450 || eligible.Count<300) throw new InvalidDataException();
         return Desk.J(new {universe, rows=eligible.Values});

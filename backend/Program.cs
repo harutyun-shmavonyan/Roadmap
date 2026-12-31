@@ -82,6 +82,7 @@ builder.Services.AddSingleton<Roadmap.Api.Investing.PriceSheetClient>();
 builder.Services.AddSingleton<Roadmap.Api.Investing.MarketData>();
 builder.Services.AddHostedService<Roadmap.Api.Investing.MarketDataService>();
 builder.Services.AddHostedService<Roadmap.Api.Research.PublicFeeds>();
+builder.Services.AddHostedService<Roadmap.Api.Research.OpportunityCollector>();
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMcpServer()

@@ -51,8 +51,13 @@ try {
         '/api/auth/state':{authenticated:true},'/api/roadmaps':[],
         '/api/portfolio/portfolios':[book],'/api/portfolio/portfolios/p':book,
         '/api/research/p/':{history:mode==='empty'?[]:history,events:[]},'/api/research/p/desk':desk,'/api/research/p/opportunities':{runs:mode==='runs'?[current,prior]:[],more:false},
-        '/api/research/p/opportunities/r2':{run:{...current,previous:'r1',snapshotKey:'s',cards:[testCard],checks:[],leads:[]},changes:[{symbol:'LMP',listing:'XNAS',kind:'Price crossed range',priorPrice:94,priorCall:'Watch'}]},
-        '/api/research/p/opportunities/r1':{run:{...prior,snapshotKey:'s',cards:[{...testCard,price:94}],checks:[],leads:[]},changes:[]},
+        '/api/research/p/opportunities/intake':{counts:{listings:6152,headlines:201,countries:51,observed:stamp,feeds:25,publishedFeeds:29,cashScreened:440,paired:0},due:2,met:1,missed:2,unavailable:['test'],upcoming:[]},
+        '/api/research/p/opportunities/r2':{run:{...current,version:4,previous:'r1',snapshotKey:'s',
+          audit:{scope:'Filtered industrials',stop:'Investigated all material leads.',gaps:[],waves:[],
+            cases:[{key:'XNAS:LMP',disposition:'card',reason:'Expansion',test:'Confirm shipments',due:'2030-01-01'}],
+            sources:['document','article','data'].map(type=>({...testCard.sources[0],type,finding:'Read '+type}))},
+          cards:[{...testCard,fit:'unassessed',fitReason:'Funding unknown',call:'Consider buying'}],checks:[],leads:[]},changes:[{symbol:'LMP',listing:'XNAS',kind:'Price crossed range',priorPrice:94,priorCall:'Watch'}]},
+        '/api/research/p/opportunities/r1':{run:{...prior,snapshotKey:'s',record:{sourceReview:{ledger:{legacy:{...testCard.sources[0],type:'documents'}}}},cards:[{...testCard,price:94}],checks:[],leads:[]},changes:[]},
         '/api/research/p/analysis':{pairs:[],funds:[],overlap:{},combined:[],measured:[],unscored:[],actual:{},candidates:0},
       }[pathname];
       if(json)return route.fulfill({json});
@@ -168,12 +173,19 @@ try {
     mode='runs';
     await tab('Opportunities');
     await show(current.summary);
+    await show('Attractive');await show('Research only · Portfolio fit unknown');
+    await show('Sources read · 1 document · 1 article · 1 dataset');
+    await root.locator('summary').filter({hasText:'What was investigated'}).click();
+    await show('Why the search ended Investigated all material leads.');
+    await root.locator('summary').filter({hasText:'Live screening'}).click();
+    await show('25 of 29 feeds responding');
     await root.locator('.opp-face').first().click();
     await show('What could prove us wrong?'); await show('Two prior cycles.');await show('Lead times are shorter.');
     await layout();
     if(process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE+'/'+width+'.png'});
     await root.getByLabel('Research run').selectOption('r1');
-    await show(prior.summary);await show('$94.00');
+    await show(prior.summary);await show('$94.00');await show('Sources read · 1 document · 0 articles · 0 datasets');
+    assert.equal(await root.locator('summary').filter({hasText:'Live screening'}).count(),0);
     await page.reload();await show(prior.summary);await show('$94.00');
     await root.getByRole('button',{name:'Latest',exact:true}).click();
     await show(current.summary);await show('$86.00');
