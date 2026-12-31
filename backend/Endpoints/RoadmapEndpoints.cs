@@ -2235,10 +2235,36 @@ public static class RoadmapEndpoints
             foreach (var ct in completedToday.Where(ct => !selectedIds.Contains(ct.Id)))
                 selected.Add(ct);
 
+            // The week's Network people (the user's call, 2026-12-31): a person is met some time in
+            // their week, not on a day of it, so everyone whose due date falls in this day's
+            // Monday–Sunday week is shown on each of its seven days — outside the 3-hour pick and
+            // whatever their priority or start date; a met one stays, ticked. A delay still hides one.
+            var weekStart = SprintExperiences.MondayOf(pd);
+            var weekEnd = weekStart.AddDays(6);
+            var network = await TaskLogic.FindProjectByNameAsync(db, roadmapId, SprintNetwork.ProjectName);
+            var networkId = network?.Id ?? Guid.Empty; // no Network project → nothing matches
+            if (network is not null)
+            {
+                var people = await db.SingleTasks.AsNoTracking()
+                    .Where(t => t.RoadmapId == roadmapId && t.ProjectId == networkId
+                        && t.DueDate != null && t.DueDate >= weekStart && t.DueDate <= weekEnd
+                        && (t.IsCompleted || t.DelayedUntil == null || t.DelayedUntil <= pd))
+                    .Include(t => t.Project)
+                    .OrderBy(t => t.DueDate).ThenBy(t => t.CreatedAt)
+                    .ToListAsync();
+                var shownIds = selected.Select(s => s.Id).ToHashSet();
+                selected.AddRange(people.Where(person => !shownIds.Contains(person.Id)));
+            }
+
+            // Overdue = the due date has passed; a Network person's due date stands for its whole
+            // week, so that one is overdue only once the week is over.
+            Func<SingleTask, bool> overdue = t => !t.IsCompleted && t.DueDate.HasValue
+                && (t.ProjectId == networkId ? SprintExperiences.MondayOf(t.DueDate.Value).AddDays(6) : t.DueDate.Value) < today;
+
             return Results.Ok(selected.Select(t => new ScheduleTaskDto(t.Id, t.Title, t.Priority.ToString(),
                 t.EstimatedHours, TaskLogic.Points(t),
                 t.IsCompleted, t.DueDate?.ToString("yyyy-MM-dd"),
-                t.DueDate.HasValue && t.DueDate.Value < today && !t.IsCompleted,
+                overdue(t),
                 TaskLogic.Ref(t.Project))).ToList());
         });
 

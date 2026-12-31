@@ -1747,9 +1747,9 @@ li:last-child > .foodlog-row { border-bottom: 0; }
 }
 .sp-card-dates .sp-sub::before { content: ' · '; }
 .modal.xp-tab-modal { max-width: 1180px; width: 100%; height: 90vh; height: 90dvh; padding: 0; overflow: hidden; }
-/* Schedule mode: this week's experiences as chips in the banner — the title opens it, × takes it out of the week. */
+/* Schedule mode and the Network picker: this week's own as chips in the banner — × takes one out of the week. */
 .xp-week-chip { padding: 1px 3px 1px 8px; }
-.xp-week-chip button + button { padding: 0 5px; }
+.xp-week-chip .xp-week-x { padding: 0 5px; }
 .xp-week-chip button:disabled { opacity: .5; cursor: default; }
 .xp-sched-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; background: var(--bg-secondary); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); font-size: 14px; }
 
@@ -1776,7 +1776,7 @@ li:last-child > .foodlog-row { border-bottom: 0; }
   .xp-sched .xp-cover { display: none; }
   .xp-sched-bar { position: sticky; top: 0; z-index: 3; }
   .xp-week-chip { font-size: 13px; padding: 4px 2px 4px 10px; }
-  .xp-week-chip button + button { padding: 3px 9px; font-size: 18px; }
+  .xp-week-chip .xp-week-x { padding: 3px 9px; font-size: 18px; }
 }
 
 /* ─── Network picker (sprint modal → "+ Add" on a Network week) ─── */

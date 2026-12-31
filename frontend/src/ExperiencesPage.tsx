@@ -663,7 +663,7 @@ export function ExperiencesPage({ schedule }: { schedule?: ExperienceScheduleMod
                     <button type="button" title="Open" onClick={() => setOpen(x.id)}
                       style={{ padding: 0, font: 'inherit', color: 'inherit' }}>{x.status === 'done' ? '✓ ' : ''}{x.title}</button>
                     {x.status === 'planned' && (
-                      <button type="button" aria-label={`Remove ${x.title} from this week`} title="Remove from this week"
+                      <button type="button" className="xp-week-x" aria-label={`Remove ${x.title} from this week`} title="Remove from this week"
                         disabled={scheduling === x.id} onClick={() => setWeek(x, null)}>×</button>
                     )}
                   </span>

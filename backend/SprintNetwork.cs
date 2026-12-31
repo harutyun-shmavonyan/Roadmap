@@ -9,8 +9,12 @@ namespace Roadmap.Api;
 /// The network schedule a sprint must carry (the user's call, 2026-11-16): a new person to meet every
 /// week. The people are the tasks of the roadmap's <b>Network</b> task project (matched by name,
 /// case-insensitively — <see cref="ProjectName"/>); one task is one person. A person counts in the
-/// week its <c>DueDate</c> falls in — that date is the meeting — and is "met" once the task is
-/// completed.
+/// week its <c>DueDate</c> falls in and is "met" once the task is completed.
+///
+/// A person belongs to a week, not to a day of it (the user's call, 2026-12-31, as for experiences):
+/// scheduling sets the due date to the week's last day (and the start date no later than its first),
+/// and the day's task pick shows the week's people on every one of its days. Nothing here changed
+/// for that — the week was already the one the due date falls in.
 ///
 /// Same weeks and the same shape as <see cref="SprintExperiences"/> (Monday–Sunday, clipped to the
 /// sprint; a clipped week owes ceil(1 × days ÷ 7), i.e. 1), and the same DTOs, so the sprint modal,
@@ -70,7 +74,7 @@ public static class SprintNetwork
         if (s.Ready) return null;
         var short_ = s.Weeks.Where(w => !w.Met).Select(w => $"{w.From}–{w.To}: {w.Scheduled} of {w.Required}");
         return $"Schedule your network before starting the sprint — a new person to meet each week (a task in the " +
-               $"Tasks tab's \"{ProjectName}\" project, due that week). Short: {string.Join("; ", short_)}.";
+               $"Tasks tab's \"{ProjectName}\" project, due in that week; no particular day). Short: {string.Join("; ", short_)}.";
     }
 
     /// <summary>

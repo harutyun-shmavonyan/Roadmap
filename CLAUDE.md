@@ -783,7 +783,8 @@ to specific days… every day to show all experiences"; it replaces the From–T
   one stays, ticked, on all seven days. The card says "This week", or the period when it reaches outside the week.
 - **Missed = the week is over** (`ExperienceList`), not the day: `max(end date, the week's last day) < today`.
   Week lists (Performance, the week view, the draft card) show no day beside an experience inside its week,
-  only a period that runs past it. A person to meet (Network) is still a date and is unchanged.
+  only a period that runs past it. The Network schedule follows the same rules since the same day (see
+  Sprint network schedule) and shares these lists.
 - It still counts, and earns its points, on its **start date** — for a week-scheduled one that is the week's
   first day, whichever day it was ticked on. Moving the points to the day of the tick needs a done date stored
   (there is none); not done, the user has not asked.
@@ -829,15 +830,31 @@ DTOs (`SprintExperienceScheduleDto` / `WeekDto` / `RefDto`, Category null) and o
 both call it; refusals are joined). Surfaces: `GET /sprints/{id}/network`, `network` on the Performance
 summary and on `WeekPlanDto`, MCP `get_sprint_performance`. Frontend `SprintNetwork.tsx`: the draft
 card's second check + week list; "+ Add" opens the **Network picker** (`.nw-*` styles; full-screen on
-phones) — your Network list (unscheduled first; search; "Show met"), a day picker for the week, "Meet
-<day>" sets the task's DueDate (and StartDate no later than it, so it shows that day), and "Someone new"
+phones) — your Network list (search; "Show met"), "Meet this week" on a person, and "Someone new"
 adds a task (creating the Network project on first use). Sections reuse `SprintExperiencesSection` /
 `WeekExperiencesSection` with `kind="network"` (title Network, "met").
-**Rescheduling (2026-12-01, the user's ask):** each upcoming person in the draft card's week list has a
-Reschedule button (`RescheduleDialog`): every day of the sprint as chips by week, any other date, or
-Unschedule (the due date is cleared, the person stays on the list); it warns when the move leaves a week
-with nobody. In the picker, anyone already scheduled shows "Move to <day>" and a ✕ to unschedule. All of
-it goes through `setMeeting` (task PUT: due date set or cleared, start date pulled back to the meeting).
+
+**A person belongs to a week, not to a day of it** (2026-12-31, the user's call: "let's do the same for Network" —
+the experiences rules of that day, applied here; it replaces the picker's day field and the per-day reschedule).
+- **The week is the one the due date falls in** — what `SprintNetwork.ComputeAsync` always counted by, so the
+  count did not change. Scheduling (`setMeeting`: one task PUT) sets **DueDate = the week's last day** (clipped to
+  the sprint) and pulls StartDate back to its first day when it would start later; unscheduling clears the due
+  date. Existing people dated to a particular day were left as they are: the day is simply read as its week.
+- **Every day page of the week shows the week's people**: the day's task pick
+  (`GET /schedule/{date}/tasks`) adds every Network task whose due date is in the day's Monday–Sunday week,
+  **outside the 3-hour cap** and whatever its priority or start date (with 7 hours of open High tasks a Medium
+  person never made the pick, so they were never on a day page). A met one stays, ticked, on all seven days; a
+  3-day delay still hides one. In that response a Network task is **overdue only once its week is over**.
+  This part was written without a compiler (these sessions have no .NET SDK); the Railway build was its
+  compile check.
+- **The picker offers only people who still need a week** (`isScheduled`: not met, due, and the Sunday of the
+  due date's week ≥ today → left out; the banner counts those in other weeks). This week's own are chips in the
+  banner (`.xp-week-chip`, × unschedules; a met one has ✓). Someone whose week passed without the meeting is
+  offered again as "Move to this week" ("Was planned for <week> — not met").
+- **Missed = the week is over**, and the week lists show no day beside a person (`ExperienceList`, shared).
+- **Rescheduling** (2026-12-01, by week since 2026-12-31): each upcoming person in the draft card's week list has
+  a Reschedule button (`RescheduleDialog`): every week of the sprint as a chip, another week by picking any day in
+  it, or Unschedule; it warns when the move leaves a week with nobody.
 
 ## Sprint habits to track (2026-11-17)
 

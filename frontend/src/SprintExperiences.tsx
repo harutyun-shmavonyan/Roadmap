@@ -12,7 +12,8 @@ import { CategoryIcon, ExperiencesIcon, NetworkIcon, PersonIcon, StatusMark } fr
 //
 // An experience belongs to a week, not to a day of it (the user's call, 2026-12-31): the week is
 // the one its start date falls in, scheduling sets the whole week as its period, every day page of
-// that week shows it, and it reads as missed only once the week is over.
+// that week shows it, and it reads as missed only once the week is over. The Network schedule
+// (SprintNetwork.tsx) follows the same rule and shares these lists.
 
 /** What a done experience earns its sprint — SprintExperiences.PointsPerDone on the server. */
 const POINTS_PER_DONE = 5;
@@ -36,25 +37,24 @@ export const fmtDay = (iso: string) => {
   return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${d.getDate()}`;
 };
 
-/** When an experience is: its day, or its whole period ("Nov 24 – 30"). */
-const fmtWhen = (e: SprintExperienceRef) => e.endDate && e.endDate > e.date ? fmtRange(e.date, e.endDate) : fmtDay(e.date);
-
 /** yyyy-MM-dd shifted by whole days (local calendar). */
-const addDays = (iso: string, n: number) => {
+export const addDays = (iso: string, n: number) => {
   const d = new Date(iso + 'T00:00:00');
   d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 /** The Monday of the Monday–Sunday week a day is in — SprintExperiences.MondayOf on the server. */
 export const mondayOf = (iso: string) => addDays(iso, -((new Date(iso + 'T00:00:00').getDay() + 6) % 7));
+/** The Sunday that ends that week. */
+export const sundayOf = (iso: string) => addDays(mondayOf(iso), 6);
 
 /**
- * What a week's list says next to one of its rows. An experience belongs to the week, so one that
- * lies inside it says nothing; only a period running past the week (a trip) is spelled out.
- * A person to meet keeps the day — that one is a date.
+ * What a week's list says next to one of its rows. An experience — and a person to meet — belongs
+ * to the week, so one that lies inside it says nothing; only a period running past the week (a
+ * trip) is spelled out.
  */
-const whenInWeek = (e: SprintExperienceRef, w: SprintExperienceWeek, kind: ScheduleKind) =>
-  kind === 'network' ? fmtWhen(e) : (e.endDate ?? e.date) > w.to ? fmtRange(e.date, e.endDate!) : '';
+const whenInWeek = (e: SprintExperienceRef, w: SprintExperienceWeek) =>
+  (e.endDate ?? e.date) > w.to ? fmtRange(e.date, e.endDate!) : '';
 
 /** done of required, with how many are scheduled — the colour says whether the week's minimum is met. */
 export function WeekCount({ w, mode, doneWord = 'done' }: { w: SprintExperienceWeek; mode: 'schedule' | 'done'; doneWord?: string }) {
@@ -76,7 +76,7 @@ export function WeekCount({ w, mode, doneWord = 'done' }: { w: SprintExperienceW
 export type ScheduleKind = 'experiences' | 'network';
 const KIND = {
   experiences: { title: 'Experiences', doneWord: 'done', empty: 'No experiences scheduled this week.', points: true, doneTitle: 'Done', missedTitle: 'Week over — not marked done' },
-  network: { title: 'Network', doneWord: 'met', empty: 'Nobody to meet this week.', points: false, doneTitle: 'Met', missedTitle: 'Date passed — task not completed' },
+  network: { title: 'Network', doneWord: 'met', empty: 'Nobody to meet this week.', points: false, doneTitle: 'Met', missedTitle: 'Week over — task not completed' },
 } as const;
 
 const SectionIcon = ({ kind }: { kind: ScheduleKind }) => (
@@ -92,11 +92,11 @@ function ExperienceList({ w, kind = 'experiences' }: { w: SprintExperienceWeek; 
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {w.experiences.map(e => {
         const done = e.status === 'done';
-        // A person to meet is missed once the day passes; an experience has the whole week (and a
-        // period running past the week has until it is over).
+        // Missed once the week is over, whatever day it carries (a period running past the week
+        // has until it is over) — experiences and people to meet alike.
         const last = e.endDate ?? e.date;
-        const missed = !done && (kind === 'network' || last > w.to ? last : w.to) < today;
-        const whenLabel = whenInWeek(e, w, kind);
+        const missed = !done && (last > w.to ? last : w.to) < today;
+        const whenLabel = whenInWeek(e, w);
         return (
           <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
             background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', fontSize: 14 }}>
@@ -268,7 +268,7 @@ export function SprintExperiencesChecklist({ schedule, onAdded, hideHeader }: { 
                   <span style={{ width: 14, color: e.status === 'done' ? 'var(--success)' : 'var(--text-muted)' }}>{e.status === 'done' ? '✓' : '○'}</span>
                   <span style={{ flex: 1, minWidth: 0 }}>{e.title}</span>
                   {e.category && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{e.category}</span>}
-                  {whenInWeek(e, w, 'experiences') && <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{whenInWeek(e, w, 'experiences')}</span>}
+                  {whenInWeek(e, w) && <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{whenInWeek(e, w)}</span>}
                 </button>
               ))}
             </div>
