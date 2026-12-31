@@ -33,6 +33,13 @@ try {
       closeWhen:i===0?'Revenue falls for two quarters.':null,
       entry:i<2?{...calls[6].entry,low:90.1}:null}));
     const expiration=new Date(Date.parse(day+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00:00+04:00';
+    const stamp=day+'T06:00:00Z';
+    const current={id:'r2',status:'complete',cutoff:stamp,published:stamp,count:1,summary:'Orders rose. The price entered the range.'};
+    const prior={...current,id:'r1',summary:'Previously above the range.'};
+    const testCard={name:'Luma Pumps',symbol:'LMP',listing:'XNAS',kind:'Stock',call:'Watch',price:86,currency:'USD',quoted:stamp,
+      low:81,high:90,why:'Customers renewed existing orders.',risk:'Order cancellations.',next:'May order book.',thesis:'Equipment demand may rise.',
+      challenge:'Lead times are shorter.',history:'Two prior cycles.',pricing:'Margins may fall.',alternative:'ETF is diversified.',
+      invalidation:'Contracts expire.',valuation:'Discounted scenario values.',sources:[{title:'Issuer report',url:'https://example.org',date:day}]};
     const continuing=[calls[0],calls[6]].map(call=>({briefId:'archive',day:past,call}));
     await page.route('**/*',route=>{
       const {origin,pathname}=new URL(route.request().url());
@@ -43,7 +50,9 @@ try {
       const json={
         '/api/auth/state':{authenticated:true},'/api/roadmaps':[],
         '/api/portfolio/portfolios':[book],'/api/portfolio/portfolios/p':book,
-        '/api/research/p/':{history:mode==='empty'?[]:history,events:[]},'/api/research/p/desk':desk,
+        '/api/research/p/':{history:mode==='empty'?[]:history,events:[]},'/api/research/p/desk':desk,'/api/research/p/opportunities':{runs:mode==='runs'?[current,prior]:[],more:false},
+        '/api/research/p/opportunities/r2':{run:{...current,previous:'r1',snapshotKey:'s',cards:[testCard],checks:[],leads:[]},changes:[{symbol:'LMP',listing:'XNAS',kind:'Price crossed range',priorPrice:94,priorCall:'Watch'}]},
+        '/api/research/p/opportunities/r1':{run:{...prior,snapshotKey:'s',cards:[{...testCard,price:94}],checks:[],leads:[]},changes:[]},
         '/api/research/p/analysis':{pairs:[],funds:[],overlap:{},combined:[],measured:[],unscored:[],actual:{},candidates:0},
       }[pathname];
       if(json)return route.fulfill({json});
@@ -60,7 +69,7 @@ try {
     const layout=async()=>assert.deepEqual(await root.locator('.ir-nav,.ir-body').evaluateAll(ns=>ns.map(n=>n.scrollWidth<=n.clientWidth+1)),[true,true]);
     await page.goto('http://local.test/#/intelligence');
     await show('Proposed changes · 4');
-    assert.deepEqual(await root.locator('.ir-nav button').allTextContents(),['Today','Portfolio','Opportunities','Track Record']);
+    assert.deepEqual(await root.locator('.ir-nav button').allTextContents(),['Today','Opportunities','Track Record']);
     const first=root.locator('button.ir-row:visible').filter({hasText:'TEST0'}).first();
     const qty=async (pattern)=>assert.match(await first.innerText(),pattern);
     await qty(/Enter available cash/);
@@ -77,8 +86,8 @@ try {
     assert.equal(await root.getByText('Case 4',{exact:true}).isVisible(),false);
     await expand('Hold · 1'); await show('Case 4'); await show('Needs review · 1'); await show('Watch · 1');
     await layout(); await expand('Research coverage'); await show('Research jobs'); await expand('Research coverage');
-    await tab('Portfolio'); await show('Current holdings'); await expand('Risk and exposure'); await show('Stress test');
-    await expand('Allocation'); await show('Capital allocation'); await expand('Compare valuations'); await show('Latest model inputs'); await layout();
+    await tab('Track Record'); await expand('Risk and exposure'); await show('Stress test');
+    await expand('Allocation'); await show('Capital allocation'); await layout();
     await tab('Opportunities'); await show('Open ideas · 2'); await expand('Industry radar'); await show('Structural changes and market screening');
     await expand('Compare valuations'); await show('Latest model inputs'); await layout();
     await qty(/2 shares/);
@@ -112,12 +121,12 @@ try {
     await page.reload();await show('Proposed changes · 4');await qty(/No entry plan in the original report/);
     calls[0].entry=entry;delete book.summary.cash;
     for(mode of ['late','changed','empty']){
-      await page.reload();await root.locator('.ir-hero').waitFor(); await tab('Opportunities');
+      await tab('Today');await page.reload();await root.locator('.ir-hero').waitFor(); await tab('Opportunities');
       if(mode==='empty')await show('Awaiting a published review.');
       else {await show('Open ideas · 2');await show('Buy · 0');await show('Review · 1');await root.getByRole('status').waitFor();}
     }
     mode='carry';
-    await page.reload();await show('Proposed changes · 3');await tab('Opportunities');
+    await tab('Today');await page.reload();await show('Proposed changes · 3');await tab('Opportunities');
     await show('Open ideas · 2');await show('Buy · 0');await show('Watch · 1');await show('Review · 1');
     await show('Previous Buy · fresh review required');
     assert.equal(await root.locator('.ir-budget').count(),0);
@@ -125,7 +134,7 @@ try {
     await show('Archived report · '+past);await show('Watch conditions');
     await root.getByText('← Back to Opportunities').click();await show('Open ideas · 2');
     mode='watchOnly';
-    await page.reload();await show('Watch · 7');await tab('Opportunities');
+    await tab('Today');await page.reload();await show('Watch · 7');await tab('Opportunities');
     await show('Buy · 0');await show('Watch · 7');await layout();
     const visibleRows=root.locator('button.ir-row:visible');
     assert.equal(await visibleRows.count(),7);
@@ -149,13 +158,26 @@ try {
     assert.equal(await visibleRows.getByText('90.10–110.00 USD',{exact:true}).count(),2);
     onlyWatch[2].closeOn=expiration.slice(0,10);
     onlyWatch[3].closeOn='2099-06-01';
-    await page.reload();await show('Watch · 6');await tab('Opportunities');
+    await tab('Today');await page.reload();await show('Watch · 6');await tab('Opportunities');
     await show('Open ideas · 6');
     assert.equal(await visibleRows.getByText('WATCH2',{exact:true}).count(),0);
     assert.equal(await visibleRows.locator('time[datetime="2099-06-01T00:00:00+04:00"]').count(),1);
     await layout();
     await tab('Track Record');await root.locator('.ir-log').filter({hasText:'latest'}).click();
     await show('Archived report · '+day);await show('WATCH2');
+    mode='runs';
+    await tab('Opportunities');
+    await show(current.summary);
+    await root.locator('.opp-face').first().click();
+    await show('What could prove us wrong?'); await show('Two prior cycles.');await show('Lead times are shorter.');
+    await layout();
+    if(process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE+'/'+width+'.png'});
+    await root.getByLabel('Research run').selectOption('r1');
+    await show(prior.summary);await show('$94.00');
+    await page.reload();await show(prior.summary);await show('$94.00');
+    await root.getByRole('button',{name:'Latest',exact:true}).click();
+    await show(current.summary);await show('$86.00');
+    await layout();
     mode='release';
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await show('Reload app');

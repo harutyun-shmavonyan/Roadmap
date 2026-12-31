@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Roadmap.Api.Data;
 using Roadmap.Api.Entities;
@@ -20,6 +21,21 @@ public static class ResearchEndpoints
             var events = await (from d in db.ResearchDecisions.AsNoTracking() join b in db.InvestmentBriefs on d.BriefId equals b.Id
                 where b.PortfolioId == portfolio orderby d.Created descending select d).Take(500).ToListAsync();
             return Results.Ok(new { history, events });
+        });
+        group.MapGet("/opportunities", async (Guid portfolio, RoadmapDbContext db, int offset = 0) =>
+            Results.Ok(await OpportunityRuns.List(db,portfolio,offset)));
+        group.MapGet("/opportunities/{id:guid}", async (Guid portfolio, Guid id, RoadmapDbContext db) =>
+            await OpportunityRuns.Detail(db,portfolio,id) is {} run ? Results.Ok(run) : Results.NotFound());
+        group.MapPost("/opportunities", async (Guid portfolio, RoadmapDbContext db, JsonElement body) =>
+        {
+            try
+            {
+                var input=body.Deserialize<RunInput>(ResearchBook.Json);
+                if(input==null)return Results.BadRequest(new {error="Missing run."});
+                var (value,error)=await OpportunityRuns.Save(db,portfolio,input);
+                return error==null ? Results.Ok(value) : Results.BadRequest(new {error});
+            }
+            catch (JsonException e) { return Results.BadRequest(new {error=e.Message}); }
         });
         group.MapGet("/desk", async (Guid portfolio,RoadmapDbContext db) =>
             Results.Ok(await Desk.State(db,portfolio)));

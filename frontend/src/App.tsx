@@ -319,7 +319,7 @@ function AuthedApp({ theme, toggleTheme, onLogout }: { theme: string; toggleThem
         case 'reading': return <ReadingPage />;
         case 'jobs': return <JobsPage />;
         case 'signals': return <SignalsPage />;
-        case 'intelligence': return <IntelligencePage />;
+        case 'intelligence': return <IntelligencePage route={route.sub} />;
         case 'portfolio': return <PortfolioPage />;
         case 'english': return <EnglishPage />;
         case 'nutrition': return <NutritionPage />;

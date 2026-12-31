@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { PortfolioDto, PortfolioListItemDto, AllocationSlice } from './types';
 import './intelligence.css';
+import { Opportunities } from './Opportunities';
 import { sizeEntry, type EntryBand, type Size } from './entryPlan';
 import { Budget, EntryReadout, ReleaseNotice, useBudget } from './EntryControls';
 
@@ -25,7 +26,7 @@ type ResearchItem={job:string;symbol:string;day:string;revision:string;note:{fin
 type Desk={ideaGaps?:{symbol:string;missing:string[];status:string}[];snapshotKey?:string;day:string;queue:{symbol:string;missing:string[];due:string;updated?:string;values:number[];method?:string;weight?:number}[];jobs:{job:string;day?:string;due:string;gaps:number;items:number}[];rows:ResearchItem[];latest?:{day:string;id?:string}};
 type Metrics = {possible:number;funds:{symbol:string;covered:number}[];overlap:Record<string,number>;books:number;combined:{symbol:string;weight:number}[];actual:{realized:number;unrealized:number;dividends:number;fees:number;totalGain:number;xirr?:number};unscored:string[]; pairs:{a:string;b:string;r:number;count:number}[]; candidates:number;
   measured:{id:string;day:string;symbol:string;action:string;bench:string;first:string;last:string;total:boolean;drawdown:number;confidence:string;days:number;stock:number;index:number;edge:number}[] };
-const tabs = ['Today','Portfolio','Opportunities','Track Record'] as const;
+const tabs = ['Today','Opportunities','Track Record'] as const;
 type Tab = typeof tabs[number];
 const number = (v?:number|null) => v == null ? '—' : v.toLocaleString('en-US',{ maximumFractionDigits:2 });
 const pct = (v?:number|null) => v == null ? '—' : number(v)+'%';
@@ -165,25 +166,27 @@ function Outcomes({m,events,open}:{m?:Metrics;events:Decision[];open:(id:string,
   </section>;
 }
 
-export function IntelligencePage() {
+export function IntelligencePage({route=[]}:{route?:string[]}) {
+  const onRuns=route[0]==='opportunities';
+  const linked=onRuns?route[1]:undefined;
   const [books,setBooks]=useState<PortfolioListItemDto[]>(),[id,setId]=useState(''),[tick,reload]=useState(0),[error,fail]=useState('');
   useEffect(()=>{
     let live=true;
     fail('');
-    api.listPortfolios().then(b=>{if(live){setBooks(b);setId(prev=>b.find(x=>x.id===prev)?.id??b[0]?.id??'')}})
+    api.listPortfolios().then(b=>{if(live){setBooks(b);setId(prev=>b.find(x=>x.id===linked)?.id??b.find(x=>x.id===prev)?.id??b[0]?.id??'')}})
       .catch(()=>{if(live)fail('Could not load portfolios.')});
     return ()=>{live=false};
-  },[tick]);
+  },[tick,linked]);
   return <div className="ir-root m-shell">
     <ReleaseNotice/>
     <div className="ir-top"><h1>Portfolio Intelligence</h1>
-      {books&&books.length>0&&<select aria-label="Portfolio" value={id} onChange={e=>setId(e.target.value)}>
+      {books&&books.length>0&&<select aria-label="Portfolio" value={id} onChange={e=>{setId(e.target.value);if(onRuns)window.location.hash='#/intelligence/opportunities/'+e.target.value}}>
         {books.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>}
       <button onClick={()=>reload(tick+1)}>Refresh data</button>
     </div>
     {error?<p className="ir-warn" role="alert">{error}</p>:!books?<p>Loading portfolios…</p>:!id?<div className="ir-body"><section className="ir-panel">
       <h2>Start with a portfolio</h2><p>Add holdings in Portfolio to see exposure, research and investment decisions here.</p>
-      <a href="#/portfolio">Open Portfolio →</a></section></div>:<Workspace key={id+tick} id={id}/>}
+      <a href="#/portfolio">Open Portfolio →</a></section></div>:<Workspace key={id+tick} id={id} onRuns={onRuns} runId={linked===id?route[2]:undefined}/>}
   </div>;
 }
 function CompareCapital({book,ideas,queue}:{book:PortfolioDto;ideas:Idea[];queue:Desk['queue']}){
@@ -230,7 +233,7 @@ function Evidence({item:r}:{item:ResearchItem}){
     <small>{r.revision} · {n.confidence?n.confidence+' confidence':'Evidence'}</small><Sources items={n.sources}/>
   </details>
 }
-function Workspace({id}:{id:string}) {
+function Workspace({id,onRuns,runId}:{id:string;onRuns:boolean;runId?:string}) {
   const [today,setToday]=useState(ymd);
   useEffect(()=>{
     const update=()=>setToday(ymd());
@@ -239,7 +242,7 @@ function Workspace({id}:{id:string}) {
     return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',update)};
   },[]);
   const [desk,deskSet]=useState<Desk>(),[problem,deskFail]=useState('');
-  const [tab,setTab]=useState<Tab>('Today'),[book,setBook]=useState<PortfolioDto>(),[history,setHistory]=useState<History>();
+  const [tab,setTab]=useState<Tab>(onRuns?'Opportunities':'Today'),[book,setBook]=useState<PortfolioDto>(),[history,setHistory]=useState<History>();
   const [data,setData]=useState<Detail>(),[metrics,setMetrics]=useState<Metrics>(),[metricError,warn]=useState('');
   const [fromHistory,setFromHistory]=useState(false);
   const [focus,setFocus]=useState(''),[selected,select]=useState(''),[err,fail]=useState(''),[loading,setLoading]=useState(false);
@@ -262,6 +265,10 @@ function Workspace({id}:{id:string}) {
   },[id,selected]);
   useEffect(()=>{document.querySelector('.ir-root')?.scrollTo(0,0)},[focus,tab,selected]);
   const budget=useBudget(id+":"+selected);
+  useEffect(()=>{
+    if(onRuns){setTab('Opportunities');setFocus('');setFromHistory(false);}
+    else setTab(t=>t==='Opportunities'?'Today':t);
+  },[onRuns,runId]);
   if(err)return <p role="alert" className="ir-warn">{err}</p>;
   if(!book||!history)return <div className="ir-body">Loading research…</div>;
   const latest=history.history[0]?.id, detail=data?.brief.id===selected?data:undefined;
@@ -283,7 +290,11 @@ function Workspace({id}:{id:string}) {
   const continuing=historical?[]:(detail?.continuing??[]).filter(i=>visible(i.call)&&!calls.some(c=>c.symbol===i.call.symbol));
   const ideas=[...buys,...watches,...continuing.map(i=>i.call)];
   const idea=calls.find(c=>c.symbol===focus);
-  function navigate(t:Tab){setFromHistory(false);setTab(t);setFocus('');select(latest??'')}
+  function navigate(t:Tab){
+    setFromHistory(false);setTab(t);setFocus('');select(latest??'');
+    if(t==='Opportunities')window.location.hash='#/intelligence/opportunities/'+id;
+    else if(onRuns)window.location.hash='#/intelligence';
+  }
   function open(reportId:string,symbol=''){setFromHistory(true);select(reportId);setFocus(symbol);setTab('Today')}
   function saved(d:Decision){
     setData(old=>old?.brief.id===d.briefId?{...old,decisions:[d,...old.decisions]}:old);
@@ -353,9 +364,11 @@ function Workspace({id}:{id:string}) {
     <nav className="ir-nav" aria-label="Investment research">{tabs.map(t=><button key={t} aria-current={tab===t?'page':undefined}
       onClick={()=>navigate(t)}>{t}</button>)}</nav>
     <div className="ir-body">
+    {tab==='Opportunities'&&historical&&idea&&<div className="ir-warn">Archived report · {report?.day}</div>}
+    {tab!=='Opportunities'&&<>
     {problem&&<p role="alert">{problem}</p>}
     {book.summary.unpriced.length>0&&<div className="ir-warn">Missing quotes for {book.summary.unpriced.join(', ')}. Weights only cover priced assets.</div>}
-    {metricError && (tab==='Portfolio'||tab==='Track Record') && <p role="alert">{metricError}</p>}
+    {metricError && (tab==='Track Record') && <p role="alert">{metricError}</p>}
     {desk&&!historical&&<details className="ir-panel ir-proof ir-health">
       <summary><strong>Research coverage</strong><span>{complete.length}/{queue.length} holdings reviewed</span>
         {!!due.length&&<b>{due.length} {due.length===1?'job':'jobs'} due or incomplete</b>}</summary>
@@ -377,9 +390,10 @@ function Workspace({id}:{id:string}) {
       tab!=='Track Record'&&outdated&&<div className="ir-warn" role="status">
         {stale&&<>Last report · {report?.day}. Refresh to check for today’s report (Yerevan). </>}
         {changed&&<>Your portfolio changed after publication. </>}
-        {tab==='Opportunities'?'Open ideas stay visible. Share counts need a fresh review.':'Treat these calls as historical until a fresh review is published.'}
+        Treat these calls as historical until a fresh review is published.
       </div>}
-    {pending?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>historical&&tab==='Opportunities'?navigate(tab):setFocus('')}>← Back to {historical&&tab!=='Opportunities'?'report':tab}</button>
+    </>}
+    {pending&&tab!=='Opportunities'?<p>Loading report…</p>:idea&&detail?<><button className="ir-back" onClick={()=>historical&&tab==='Opportunities'?navigate(tab):setFocus('')}>← Back to {historical&&tab!=='Opportunities'?'report':tab}</button>
       {(idea.action==='buy'||idea.action==='add')&&controls}
       <Dossier today={today} size={plan(idea)} key={selected+focus} idea={idea} data={detail} save={saved}/>{!historical&&work.filter(x=>x.symbol===focus).map(r=><Evidence item={r} key={r.job}/>)}</>:<>
     {tab==='Today'&&<>
@@ -409,21 +423,30 @@ function Workspace({id}:{id:string}) {
         <div className="ir-grid"><section className="ir-panel"><h3>Market context</h3><p>{report.macro}</p></section>
         <section className="ir-panel"><h3>Risks to monitor</h3><p>{report.risk}</p></section></div>
         <Sources items={report.sources}/></>:<div className="ir-grid">
-          <section className="ir-panel"><h3>Largest positions</h3><Bars list={book.allocation.byHolding.slice(0,5)}/><button onClick={()=>navigate('Portfolio')}>All holdings →</button></section>
-          <section className="ir-panel"><h3>Sector exposure</h3><Bars list={book.allocation.bySector.slice(0,5)}/><button onClick={()=>navigate('Portfolio')}>Portfolio risk →</button></section></div>}
+          <section className="ir-panel"><h3>Largest positions</h3><Bars list={book.allocation.byHolding.slice(0,5)}/><a href="#/portfolio">All holdings →</a></section>
+          <section className="ir-panel"><h3>Sector exposure</h3><Bars list={book.allocation.bySector.slice(0,5)}/><a href="#/portfolio">Open Portfolio →</a></section></div>}
     </>}
-    {tab==='Portfolio'&&<>
-    <section className="ir-panel"><div className="ir-spread"><h3>Current holdings</h3><a href="#/portfolio">Portfolio ledger ↗</a></div>
-      <small>Latest available quotes · Weight in invested assets · Research from {report?.day??'no published report yet'}</small>
-      {!coverage&&<p>No open positions.</p>}
-      {book.positions.map(p=>{
-        const i=p.instrument, c=calls.find(v=>v.symbol===i.symbol&&!ideas.includes(v));
-        return <button key={i.symbol} className="ir-row" disabled={!c} onClick={()=>setFocus(i.symbol)}>
-          <strong>{i.symbol}</strong><span className={'ir-tag '+(c?.action??'')}>{c?.action??'Pending'}</span>
-          <span>{i.name}<small>{number(i.lastPrice)} {i.currency} · {i.lastPriceDate??'No quote'}</small></span>
-          <b>{pct(p.weight)} {c?'›':''}</b></button>})}
-    </section>
-    {valuations}
+    {tab==='Opportunities'&&<Opportunities book={id} snapshot={desk?.snapshotKey} today={today} runId={runId} legacy={<>
+      {outdated&&<small role="status">Earlier committee calls · Refresh research before acting.</small>}
+      {currentBuyCount>0&&controls}
+      <section className="ir-panel">
+        <h3>Open ideas · {ideas.length}</h3>
+        {report&&ideas.length>0&&<div className="ir-idea-summary">
+          <strong>Buy · {currentBuyCount}</strong><strong>Watch · {watchCount}</strong>
+          {needsReview>0&&<strong>Review · {needsReview}</strong>}
+          {watchCount>0&&<small>{!currentBuyCount&&'No active buys. '}A watch range is a reason to reassess. It never triggers a purchase.</small>}
+        </div>}
+        {report&&<small>Ideas stay open until a review confirms the thesis has failed, a stated deadline passes or you own the stock. A new call updates the card.</small>}
+        {ideas.length?ideas.map(row):<p>{report?'No open ideas.':'Awaiting a published review.'}</p>}
+      </section>
+      {valuations}
+      <details className="ir-panel ir-proof"><summary><strong>Industry radar</strong><span>Industry research, screening and news</span></summary>
+       <section className="ir-panel"><h3>Structural changes and market screening</h3><small>Markets covered, supply constraints, second-order effects and exclusions. Expand to inspect the case.</small></section>
+       {notes('industry','discovery','news')}
+        {!work.some(r=>['industry','discovery','news'].includes(r.job))&&<small>No industry reports available.</small>}
+      </details>
+    </>}/>}
+    {tab==='Track Record'&&<>
     <details className="ir-panel ir-proof"><summary><strong>Risk and exposure</strong><span>Stress test, correlations and fund overlap</span></summary>
     {report&&<section className="ir-panel"><h3>Research view · {report.day}</h3><p>{report.risk}</p></section>}<Risk book={book} m={metrics}/>{metrics&&<section className="ir-panel"><h3>Known fund overlap</h3><small>Partial constituent coverage · {metrics.funds.map(f=>f.symbol+" "+pct(f.covered)).join(" · ")||"Pending"}</small><p>{Object.entries(metrics.overlap).map(([k,v])=>k+" +"+number(v)+" pp").join(" · ")||"No verified overlaps yet"}</p></section>}{notes("risk")}
     </details>
@@ -442,27 +465,7 @@ function Workspace({id}:{id:string}) {
         <b>{outdated?'—':pct(snapshot.find(x=>x.symbol===c.symbol)?.weight??(ideas.includes(c)?0:null))+' → '+pct(c.targetPct)}</b></button>)}
     </section>
     </details>
-    </>}
-    {tab==='Opportunities'&&<>
-      {currentBuyCount>0&&controls}
-      <section className="ir-panel">
-        <h3>Open ideas · {ideas.length}</h3>
-        {report&&ideas.length>0&&<div className="ir-idea-summary">
-          <strong>Buy · {currentBuyCount}</strong><strong>Watch · {watchCount}</strong>
-          {needsReview>0&&<strong>Review · {needsReview}</strong>}
-          {watchCount>0&&<small>{!currentBuyCount&&'No active buys. '}A watch range is a reason to reassess. It never triggers a purchase.</small>}
-        </div>}
-        {report&&<small>Ideas stay open until a review confirms the thesis has failed, a stated deadline passes or you own the stock. A new call updates the card.</small>}
-        {ideas.length?ideas.map(row):<p>{report?'No open ideas.':'Awaiting a published review.'}</p>}
-      </section>
-      {valuations}
-      <details className="ir-panel ir-proof"><summary><strong>Industry radar</strong><span>Industry research, screening and news</span></summary>
-       <section className="ir-panel"><h3>Structural changes and market screening</h3><small>Markets covered, supply constraints, second-order effects and exclusions. Expand to inspect the case.</small></section>
-       {notes('industry','discovery','news')}
-        {!work.some(r=>['industry','discovery','news'].includes(r.job))&&<small>No industry reports available.</small>}
-      </details>
-    </>}
-    {tab==='Track Record'&&<>
+
       {!metricError&&<Outcomes m={metrics} events={history.events} open={open}/>}
     <div className="ir-grid">
       <section className="ir-panel"><h3>Published reports</h3>{history.history.length===0&&<p>No reports yet.</p>}
